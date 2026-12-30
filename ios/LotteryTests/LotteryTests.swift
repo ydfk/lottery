@@ -36,6 +36,15 @@ struct LotteryTests {
         #expect(compact.size.height <= wide.size.height + 2)
     }
 
+    @Test("缺少奖级时优先显示官方复算结果")
+    func officialOutcomeLabels() {
+        let lost = OfficialTicket(isWinning: false, prizeAmount: 0, different: false, prizeNames: [])
+        let won = OfficialTicket(isWinning: true, prizeAmount: nil, different: true, prizeNames: ["六等奖"])
+        #expect(VerificationLabel(status: .partial, ticket: lost).shortTitle == "官方已核实")
+        #expect(VerificationLabel(status: .partial, ticket: won).shortTitle == "官方中奖 奖金待确认")
+        #expect(VerificationLabel(status: .partial).shortTitle == "号码一致")
+    }
+
     @Test("当期中奖结果区分未购票、待判奖和未中奖")
     func drawOutcomeLabels() {
         #expect(DrawOutcome(ticketCount: 0, wonCount: 0, pendingCount: 0, prizeAmount: 0).label == "未购票")

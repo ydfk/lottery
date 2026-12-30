@@ -15,7 +15,7 @@ import type {
 export const verificationLabels: Record<VerificationStatus, string> = {
   mismatch: "开奖有差异",
   matched: "开奖一致",
-  partial: "奖级待补全",
+  partial: "号码一致 · 奖级不全",
   pending: "待核对",
   unavailable: "官方数据暂不可用",
 };
@@ -32,47 +32,67 @@ export function confirmOfficialResult(result: DrawResult | Ticket) {
   const correction = official.correctedIssue
     ? `${official.correctionDate} 官方为第 ${official.correctedIssue} 期。确认更正对应票据和推荐的期号，并按官方公告重算奖金和统计？`
     : "是否采用官方结果，重算此账号本期全部票据和推荐，并更新中奖统计？";
-  const trial = result.officialTicket;
+  const trial = officialTrial(result);
   const amount = trial?.different
     ? [trial.isWinning ? `按官方复算，中奖金额 ${trial.prizeAmount == null ? "待公布" : "¥" + trial.prizeAmount.toFixed(2)}` : "按官方复算，未中奖"]
     : [];
   return window.confirm([heading, ...amount, ...official.differences.slice(0, 3), correction].join("\n"));
 }
 
-export function VerificationBadge({ result }: { result: OfficialVerification }) {
+type VerificationResult = OfficialVerification & Pick<DrawResult, "myResult">;
+
+export function officialTrial(result: VerificationResult) {
+  if (result.official?.refreshFailed || result.official?.correctedIssue) return;
+  return result.officialTicket ?? result.myResult?.official;
+}
+
+export function hasOutcomeConflict(result: VerificationResult) {
+  const trial = officialTrial(result);
+  if (trial?.different || result.official?.correctedIssue) return true;
+  if (result.official?.prizeOnlyDifference && trial && !trial.isWinning) return false;
+  return result.verificationStatus === "mismatch";
+}
+
+export function verificationText(result: VerificationResult, compact = false) {
+  const { official, settlement, verificationStatus: status = "pending" } = result;
+  if (official?.refreshFailed) return "核对失败，请重试";
+  if (official?.correctedIssue) return "期号有差异";
+  const trial = officialTrial(result);
+  if (trial) {
+    const amount = trial.prizeAmount == null ? "奖金待确认" : "¥ " + trial.prizeAmount.toFixed(2);
+    const outcome = trial.isWinning ? "官方中奖 · " + amount : "官方未中奖";
+    if (trial.different) return outcome + " · 有差异";
+    if (settlement?.changed) return outcome + " · 公告已更新";
+    if (trial.isWinning && trial.prizeAmount == null) return outcome;
+    if (hasOutcomeConflict(result) && !settlement) return outcome + " · 开奖有差异";
+    if (compact) return settlement ? "已按官方结算" : "官方已核实";
+    return outcome + (settlement ? " · 已结算" : " · 结果一致");
+  }
+  if (settlement?.changed) return "公告已更新";
+  if (settlement) return "已按官方结算";
+  if (status === "partial") return "号码一致";
+  if (status === "matched" && official?.supplementedPrizes?.length) return "官方已补全";
+  return verificationLabels[status];
+}
+
+export function VerificationBadge({ result }: { result: VerificationResult }) {
   const status = result.verificationStatus ?? "pending";
-  const differing = result.officialTicket?.different;
-  const adopted = result.settlement && !result.settlement.changed && !result.official?.refreshFailed && !result.official?.correctedIssue;
-  if (adopted) {
-    return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-800">
-        <ShieldCheck className="size-3.5" aria-hidden />已按官方结算
-      </span>
-    );
-  }
-  if (status === "matched" && result.official?.supplementedPrizes?.length && !differing && !result.official.refreshFailed && !result.settlement?.changed) {
-    return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-800">
-        <ShieldCheck className="size-3.5" aria-hidden />官方已补全
-      </span>
-    );
-  }
-  const warning = differing || status === "mismatch";
-  const Icon = warning ? CircleAlert : status === "matched" ? ShieldCheck : Clock3;
+  const trial = officialTrial(result);
+  const warning = trial?.different || result.settlement?.changed || !!result.official?.correctedIssue ||
+    (hasOutcomeConflict(result) && !result.settlement);
+  const verified = !result.official?.refreshFailed && !(trial?.isWinning && trial.prizeAmount == null) &&
+    (trial || result.settlement || status === "matched" || status === "partial");
+  const Icon = warning ? CircleAlert : verified ? ShieldCheck : Clock3;
   return (
     <span
+      title={verificationText(result)}
       className={cn(
         "inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium",
-        warning
-          ? "bg-rose-50 text-rose-800"
-          : status === "matched"
-            ? "bg-emerald-50 text-emerald-800"
-            : "bg-amber-50 text-amber-800"
+        warning ? "bg-rose-50 text-rose-800" : verified ? "bg-emerald-50 text-emerald-800" : "bg-amber-50 text-amber-800"
       )}
     >
       <Icon className="size-3.5" aria-hidden />
-      {differing ? "中奖结果有差异" : verificationLabels[status]}
-      {result.settlement && (result.settlement.changed ? " · 公告已更新" : " · 已按官方结算")}
+      {verificationText(result, true)}
     </span>
   );
 }
@@ -88,7 +108,8 @@ export function VerificationDetails({
   onSettle?: SettleDraw;
   disabled?: boolean;
 }) {
-  const { official, officialTicket: ticket, settlement, issue, lotteryCode } = result;
+  const { official, settlement, issue, lotteryCode } = result;
+  const ticket = officialTrial(result);
   const [saving, setSaving] = useState(false);
   const drawId = "entries" in result ? result.drawId : result.id;
   const canonical = issue.length === 5 ? "20" + issue : issue;
@@ -117,7 +138,8 @@ export function VerificationDetails({
     }
   }
 
-  const warning = ticket?.different || result.verificationStatus === "mismatch";
+  const warning = ticket?.different || (hasOutcomeConflict(result) && !settlement);
+  const prizeOnly = result.verificationStatus === "partial" || official?.prizeOnlyDifference;
   return (
     <section
       className={cn(
@@ -134,9 +156,6 @@ export function VerificationDetails({
       )}
       {official && (
         <>
-          {!!official.supplementedPrizes?.length && !official.refreshFailed && (
-            <p className="text-sm text-emerald-800">已用官方公告补全{official.supplementedPrizes.join("、")}。</p>
-          )}
           {official.refreshFailed && (
             <p role="alert" className="text-amber-800">
               本次查询失败，仍显示上次核对结果。
@@ -160,14 +179,18 @@ export function VerificationDetails({
             blueNumbers={official.blueNumbers}
             compact
           />
-          {official.differences.map((message) => (
-            <p key={message} className={warning ? "text-rose-800" : "text-amber-800"}>
-              {message}
-            </p>
+          {!prizeOnly && official.differences.map((message) => (
+            <p key={message} className="text-rose-800">{message}</p>
           ))}
-          {Object.keys(official.prizes).length > 0 && (
+          {(Object.keys(official.prizes).length > 0 || prizeOnly) && (
             <details>
               <summary className="cursor-pointer text-slate-700">官方单注奖金与注数</summary>
+              {!!official.supplementedPrizes?.length && !official.refreshFailed && (
+                <p className="text-sm text-emerald-800">已用官方公告补全{official.supplementedPrizes.join("、")}。</p>
+              )}
+              {prizeOnly && official.differences.map((message) => (
+                <p key={message} className="text-amber-800">{message}</p>
+              ))}
               {Object.entries(official.prizes).sort(([a], [b]) => prizeRank(a) - prizeRank(b)).map(([name, prize]) => (
                 <div key={name} className="mt-2 flex flex-wrap justify-between gap-1 tabular-nums">
                   <span>{name}</span>

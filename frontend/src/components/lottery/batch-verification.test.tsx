@@ -19,7 +19,7 @@ test("停止后等待当前批次完成，刷新结果且不发送下一批", as
   vi.mocked(verifyDrawBatch).mockImplementation(
     () =>
       new Promise((resolve) => {
-        finish = () => resolve({ supplemented: 0, matched: 0, mismatch: 0, partial: 0, unavailable: 1, applied: 0, corrected: 0, notApplied: 0, skipped: 0 });
+        finish = () => resolve({ won: 0, notWon: 0, bonusPending: 0, supplemented: 0, matched: 0, mismatch: 0, partial: 0, unavailable: 1, applied: 0, corrected: 0, notApplied: 0, skipped: 0 });
       })
   );
   function Harness() {
@@ -36,7 +36,7 @@ test("停止后等待当前批次完成，刷新结果且不发送下一批", as
   }
   try {
     render(<Harness />);
-    await user.click(screen.getByRole("button", { name: "批量补全" }));
+    await user.click(screen.getByRole("button", { name: "批量核对" }));
     expect(verifyDrawBatch).toHaveBeenCalledWith(["one"]);
     await user.click(screen.getByRole("button", { name: "停止核对" }));
     finish();

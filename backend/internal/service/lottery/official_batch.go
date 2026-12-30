@@ -22,6 +22,9 @@ type VerificationBatch struct {
 }
 
 type VerificationCounts struct {
+	Won          int `json:"won"`
+	NotWon       int `json:"notWon"`
+	BonusPending int `json:"bonusPending"`
 	Supplemented int `json:"supplemented"`
 	Applied      int `json:"applied"`
 	Corrected    int `json:"corrected"`
@@ -149,6 +152,10 @@ func VerifyDrawBatch(ctx context.Context, batch VerificationBatch, userID string
 			official, err = page.lookup(*draw)
 		}
 		if saveErr := recordVerification(draw, attempted, official, err); saveErr != nil {
+			if errors.Is(saveErr, errVerificationChanged) || errors.Is(saveErr, errHistoryConflict) {
+				counts.Skipped++
+				continue
+			}
 			return nil, saveErr
 		}
 		if batch.ApplyOfficial && draw.VerificationStatus != verificationUnavailable {
@@ -183,13 +190,19 @@ func VerifyDrawBatch(ctx context.Context, batch VerificationBatch, userID string
 // 没有可用奖金、公告过期或仍然冲突时，只记录未应用，不妨碍余下期次。
 func applyBatchResult(userID string, draw *model.DrawResult, counts *VerificationCounts) error {
 	current := draw.Official
-	if current == nil || current.RefreshFailed || len(current.Prizes) == 0 {
+	if current == nil || current.RefreshFailed {
 		counts.NotApplied++
 		return nil
 	}
-	_, err := SetIssueSettlement(userID, draw.Id, SettlementRequest{
+	if len(current.Prizes) == 0 {
+		return countUnsettledOutcome(userID, draw, counts)
+	}
+	result, err := SetIssueSettlement(userID, draw.Id, SettlementRequest{
 		Source: "official", CheckedAt: &current.CheckedAt, CorrectedIssue: current.CorrectedIssue,
 	})
+	if errors.Is(err, errMissingBonus) {
+		return countUnsettledOutcome(userID, draw, counts)
+	}
 	if errors.Is(err, ErrSettlementConflict) || isUniqueConstraintError(err) {
 		counts.NotApplied++
 		return nil
@@ -198,8 +211,35 @@ func applyBatchResult(userID string, draw *model.DrawResult, counts *Verificatio
 		return err
 	}
 	counts.Applied++
+	if outcome := result.Draw.MyResult; outcome != nil && outcome.TicketCount > 0 {
+		if outcome.WonCount > 0 {
+			counts.Won++
+		} else if outcome.PendingCount == 0 {
+			counts.NotWon++
+		}
+	}
 	if current.CorrectedIssue != "" {
 		counts.Corrected++
+	}
+	return nil
+}
+
+// 结算因缺奖金回滚时，仍按官方号码统计是否命中，不把未知奖金计成零元。
+func countUnsettledOutcome(userID string, draw *model.DrawResult, counts *VerificationCounts) error {
+	counts.NotApplied++
+	item := buildDrawHistoryItem(*draw)
+	if err := attachSingleOutcome(db.DB, userID, &item); err != nil {
+		return err
+	}
+	if trial := item.MyResult.Official; trial != nil {
+		if trial.IsWinning {
+			counts.Won++
+			if trial.PrizeAmount == nil {
+				counts.BonusPending++
+			}
+		} else {
+			counts.NotWon++
+		}
 	}
 	return nil
 }

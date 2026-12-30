@@ -302,7 +302,7 @@ struct DrawRow: View {
     }
 
     private var verification: some View {
-        VerificationLabel(status: draw.verificationStatus, settlement: draw.settlement, compact: true, supplemented: draw.official?.isSupplemented == true)
+        VerificationLabel(status: draw.verificationStatus, ticket: draw.myResult?.official, settlement: draw.settlement, compact: true, official: draw.official)
     }
 }
 
@@ -384,7 +384,7 @@ private struct DrawDetailView: View {
                 }
                 OfficialVerificationView(
                     status: draw.verificationStatus, official: draw.official, verificationMessage: draw.verificationMessage,
-                    settlement: draw.settlement, drawId: draw.id, lotteryCode: draw.lotteryCode, issue: draw.issue,
+                    ticket: draw.myResult?.official, settlement: draw.settlement, drawId: draw.id, lotteryCode: draw.lotteryCode, issue: draw.issue,
                     onVerified: { draw = $0 }
                 ) { result in
                     draw = result.draw

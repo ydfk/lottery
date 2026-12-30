@@ -7,10 +7,11 @@ import (
 
 // 开奖行只展示当前账号实际购买的票据，不把未购买的推荐计为未中奖。
 type DrawOutcome struct {
-	TicketCount  int     `json:"ticketCount"`
-	WonCount     int     `json:"wonCount"`
-	PendingCount int     `json:"pendingCount"`
-	PrizeAmount  float64 `json:"prizeAmount"`
+	Official     *OfficialTicket `json:"official,omitempty"`
+	TicketCount  int             `json:"ticketCount"`
+	WonCount     int             `json:"wonCount"`
+	PendingCount int             `json:"pendingCount"`
+	PrizeAmount  float64         `json:"prizeAmount"`
 }
 
 func attachDrawOutcomes(tx *gorm.DB, userID string, items []DrawHistoryItem) error {
@@ -18,37 +19,63 @@ func attachDrawOutcomes(tx *gorm.DB, userID string, items []DrawHistoryItem) err
 		return nil
 	}
 	type drawKey struct{ code, issue string }
-	outcomes := map[drawKey]*DrawOutcome{}
+	byIssue := map[drawKey][]*DrawHistoryItem{}
 	issues := make([]string, 0, len(items)*2)
 	for i := range items {
 		item := &items[i]
 		key := drawKey{item.LotteryCode, normalizeIssueByCode(item.LotteryCode, item.Issue)}
-		if outcomes[key] == nil {
-			outcomes[key] = &DrawOutcome{}
+		if byIssue[key] == nil {
 			issues = append(issues, issueAliases(item.LotteryCode, item.Issue)...)
 		}
-		item.MyResult = outcomes[key]
+		byIssue[key] = append(byIssue[key], item)
+		item.MyResult = &DrawOutcome{}
 	}
 	var tickets []model.Ticket
-	if err := tx.Select("lottery_code", "issue", "status", "prize_amount").Where("user_id = ? AND issue IN ?", userID, issues).Find(&tickets).Error; err != nil {
+	if err := tx.Select("id", "lottery_code", "issue", "status", "prize_amount", "manual_draw_date").Preload("Entries").
+		Where("user_id = ? AND issue IN ?", userID, issues).Find(&tickets).Error; err != nil {
 		return err
 	}
 	for _, ticket := range tickets {
-		result := outcomes[drawKey{ticket.LotteryCode, normalizeIssueByCode(ticket.LotteryCode, ticket.Issue)}]
-		if result == nil {
-			continue
-		}
-		result.TicketCount++
-		switch ticket.Status {
-		case TicketStatusWon:
-			result.WonCount++
-			result.PrizeAmount += ticket.PrizeAmount
-		case TicketStatusNotWon:
-		default:
-			result.PendingCount++
+		for _, item := range byIssue[drawKey{ticket.LotteryCode, normalizeIssueByCode(ticket.LotteryCode, ticket.Issue)}] {
+			item.MyResult.addTicket(ticket, item)
 		}
 	}
 	return nil
+}
+
+func (result *DrawOutcome) addTicket(ticket model.Ticket, item *DrawHistoryItem) {
+	result.TicketCount++
+	switch ticket.Status {
+	case TicketStatusWon:
+		result.WonCount++
+		result.PrizeAmount += ticket.PrizeAmount
+	case TicketStatusNotWon:
+	default:
+		result.PendingCount++
+	}
+	// 任一张票无法复算时，不把其余票据的结果当成整期结论。
+	if item.Official == nil || item.Official.RefreshFailed || item.Official.CorrectedIssue != "" ||
+		(ticket.ManualDrawDate != nil && !ticket.ManualDrawDate.IsZero() && !normalizeDateOnly(*ticket.ManualDrawDate).Equal(normalizeDateOnly(item.DrawDate))) {
+		result.Official = nil
+		return
+	}
+	trial := compareTicket(ticket, item.Official)
+	if result.TicketCount == 1 || trial == nil {
+		result.Official = trial
+		return
+	}
+	if result.Official == nil {
+		return
+	}
+	total := result.Official
+	total.IsWinning = total.IsWinning || trial.IsWinning
+	total.Different = total.Different || trial.Different
+	total.PrizeNames = append(total.PrizeNames, trial.PrizeNames...)
+	if total.PrizeAmount == nil || trial.PrizeAmount == nil {
+		total.PrizeAmount = nil
+	} else {
+		*total.PrizeAmount += *trial.PrizeAmount
+	}
 }
 
 func attachSingleOutcome(tx *gorm.DB, userID string, item *DrawHistoryItem) error {

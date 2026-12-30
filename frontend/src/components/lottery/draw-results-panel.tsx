@@ -20,6 +20,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { VerificationBadge, VerificationDetails, verificationLabels } from "@/components/lottery/official-verification";
+import { useBatchSelection, type BatchSelection } from "./batch-selection";
 import { BatchVerification } from "@/components/lottery/batch-verification";
 import { DetailSheet } from "@/components/lottery/detail-sheet";
 import { LotteryNumberTrend } from "@/components/lottery/lottery-number-trend";
@@ -133,6 +134,7 @@ function MyDrawResult({ result }: { result: DrawResult["myResult"] }) {
 }
 
 function DrawHistoryTable(props: {
+  selection?: BatchSelection;
   items: DrawResult[];
   onSelectDraw: (draw: DrawResult) => void;
   onVerify: DrawResultsPanelProps["onVerifyDraw"];
@@ -147,6 +149,7 @@ function DrawHistoryTable(props: {
         <Table className="min-w-[1180px]">
           <TableHeader>
             <TableRow className="bg-slate-50/80">
+              {props.selection && <TableHead className="w-10 pl-4">{props.selection.checkbox("全选当前页期次", props.disabled || !!props.pendingId)}</TableHead>}
               <TableHead className="pl-4">彩种</TableHead>
               <TableHead>期号</TableHead>
               <TableHead>我的中奖情况</TableHead>
@@ -165,6 +168,11 @@ function DrawHistoryTable(props: {
                 className="cursor-pointer"
                 onClick={() => onSelectDraw(item)}
               >
+                {props.selection && (
+                  <TableCell className="w-10 pl-4">
+                    {props.selection.checkbox(`选择${getLotteryDisplayName(item.lotteryCode)}第${item.issue}期`, props.disabled || !!props.pendingId, item.id)}
+                  </TableCell>
+                )}
                 <TableCell className="pl-4">
                   <Badge variant="secondary">{getLotteryDisplayName(item.lotteryCode)}</Badge>
                 </TableCell>
@@ -280,7 +288,7 @@ function DrawDetailSheet(props: {
                 disabled={completePendingId === draw.id}
                 onClick={() => props.onVerify(draw)}
               >
-                官方核对并补全
+                官方核对
               </Button>
             }
           />
@@ -376,6 +384,7 @@ export function DrawResultsPanel(props: DrawResultsPanelProps) {
   } = props;
   const [selectedDraw, setSelectedDraw] = useState<DrawResult | null>(null);
   const [viewMode, setViewMode] = useState<"trend" | "list">("trend");
+  const selection = useBatchSelection(items.map((item) => item.id), JSON.stringify([displayMode, filters]));
   const [batchRunning, setBatchRunning] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [syncLotteryCode, setSyncLotteryCode] = useState("");
@@ -484,7 +493,7 @@ export function DrawResultsPanel(props: DrawResultsPanelProps) {
 
   return (
     <div className="space-y-6">
-      <fieldset disabled={batchRunning} className="min-w-0 rounded-[1.6rem] border border-white/60 bg-white/88 p-4 shadow-[0_16px_40px_rgba(15,23,42,0.08)] backdrop-blur">
+      <section className="min-w-0 rounded-[1.6rem] border border-white/60 bg-white/88 p-4 shadow-[0_16px_40px_rgba(15,23,42,0.08)] backdrop-blur">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <Badge className="bg-slate-900 text-white hover:bg-slate-900">开奖</Badge>
@@ -495,7 +504,19 @@ export function DrawResultsPanel(props: DrawResultsPanelProps) {
               {showTrend ? "最近 50 期" : `${total} 期`}
             </span>
           </div>
-          <div className="flex items-center gap-2">
+          {props.onBatchRefresh && (
+            <BatchVerification
+              key={JSON.stringify(filters)}
+              selection={selection}
+              filters={filters}
+              scopeLabel={`开奖列表 · ${activeFilterLabels.join(" · ") || "全部历史开奖"} · 共 ${total} 期`}
+              running={batchRunning}
+              onRunningChange={setBatchRunning}
+              disabled={loading || loadingMore || syncPending || !!completePendingId || !total}
+              onRefresh={props.onBatchRefresh}
+            />
+          )}
+          <fieldset disabled={batchRunning} className="flex min-w-0 flex-wrap items-center gap-2">
             {displayMode === "web" ? (
               <div className="flex items-center rounded-full border border-slate-200 bg-slate-100 p-1">
                 <button
@@ -551,9 +572,10 @@ export function DrawResultsPanel(props: DrawResultsPanelProps) {
                 />
               </button>
             ) : null}
-          </div>
+          </fieldset>
         </div>
 
+        <fieldset disabled={batchRunning} className="min-w-0">
         {!showTrend ? (
           <div className="mt-4 rounded-[1.25rem] border border-slate-200 bg-slate-50/90 p-3">
             <div className="flex flex-wrap items-center gap-3">
@@ -668,19 +690,8 @@ export function DrawResultsPanel(props: DrawResultsPanelProps) {
             </div>
           </div>
         ) : null}
-      </fieldset>
-
-      {props.onBatchRefresh && (
-        <BatchVerification
-          key={JSON.stringify(filters)}
-          filters={filters}
-          scopeLabel={`开奖列表 · ${activeFilterLabels.join(" · ") || "全部历史开奖"} · 共 ${total} 期`}
-          running={batchRunning}
-          onRunningChange={setBatchRunning}
-          disabled={loading || loadingMore || syncPending || !!completePendingId || !total}
-          onRefresh={props.onBatchRefresh}
-        />
-      )}
+        </fieldset>
+      </section>
 
       {showTrend ? (
         <LotteryNumberTrend trends={numberTrends} onRetry={onRetryTrend} />
@@ -693,6 +704,7 @@ export function DrawResultsPanel(props: DrawResultsPanelProps) {
       ) : items.length > 0 ? (
         <>
           <DrawHistoryTable
+            selection={props.onBatchRefresh && displayMode === "web" ? selection : undefined}
             items={items}
             onSelectDraw={setSelectedDraw}
             onVerify={props.onVerifyDraw}

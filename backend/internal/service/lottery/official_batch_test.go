@@ -186,3 +186,38 @@ func TestOfficialRangeLive(t *testing.T) {
 		}
 	}
 }
+
+func TestBatchLegacyTimeAndConcurrentUpdate(t *testing.T) {
+	setupImportTicketTestDB(t)
+	var ids []uuid.UUID
+	for _, issue := range []string{"2026059", "2026060"} {
+		draw := model.DrawResult{LotteryCode: "ssq", Issue: issue, RedNumbers: "07,09,10,16,22,27", BlueNumbers: "11"}
+		if err := db.DB.Create(&draw).Error; err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, draw.Id)
+	}
+	// 旧 SQLite 数据时间不带时区，不能用格式化后的时间字符串判断是否被修改。
+	if err := db.DB.Exec("UPDATE draw_results SET updated_at = '2026-12-29 11:30:00'").Error; err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	stubOfficialPage(t, func(*http.Request) string {
+		calls++
+		if err := db.DB.Model(&model.DrawResult{}).Where("id = ?", ids[0]).Update("blue_numbers", "04").Error; err != nil {
+			t.Fatal(err)
+		}
+		return welfareFixture
+	})
+	counts, err := VerifyDrawBatch(t.Context(), VerificationBatch{IDs: ids, ApplyOfficial: true}, uuid.NewString())
+	if err != nil || calls != 1 || counts.Skipped != 1 || counts.Partial != 1 || counts.Applied != 1 {
+		t.Fatalf("单期更新不能中断后续核对 %+v %v", counts, err)
+	}
+	draw, err := findSettlementDraw("ssq", "2026059")
+	if err != nil || draw.BlueNumbers != "04" || draw.Official != nil || draw.VerificationAttempt != nil {
+		t.Fatal("过期批次覆盖了其他同步的结果", err)
+	}
+	if _, err := VerifyDraw(t.Context(), ids[1]); err != nil {
+		t.Fatal("旧时间格式的记录反复核对失败", err)
+	}
+}

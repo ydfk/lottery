@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ListChecks } from "lucide-react";
+import type { BatchSelection } from "./batch-selection";
 import { Button } from "@/components/ui/button";
 import { planVerificationBatches, verifyDrawBatch } from "@/lib/api/methods/lottery";
 import type { DrawResultFilters, VerificationCounts } from "@/types/lottery";
@@ -7,6 +8,7 @@ import type { DrawResultFilters, VerificationCounts } from "@/types/lottery";
 interface BatchVerificationProps {
   filters: DrawResultFilters;
   scopeLabel?: string;
+  selection?: BatchSelection;
   disabled: boolean;
   running: boolean;
   onRunningChange: (running: boolean) => void;
@@ -14,10 +16,19 @@ interface BatchVerificationProps {
 }
 
 function summary(counts: VerificationCounts) {
-  return `一致 ${counts.matched} · 差异 ${counts.mismatch} · 已补全 ${counts.supplemented} · 待补全 ${counts.partial} · 不可用 ${counts.unavailable} · 已应用 ${counts.applied}（更正期号 ${counts.corrected}） · 未应用 ${counts.notApplied} · 跳过 ${counts.skipped}`;
+  return [
+    `已中奖 ${counts.won} 期`, `未中奖 ${counts.notWon} 期`,
+    counts.bonusPending && `中奖金额待确认 ${counts.bonusPending} 期`,
+    counts.mismatch && `开奖差异 ${counts.mismatch} 期`,
+    counts.corrected && `更正期号 ${counts.corrected} 期`,
+    counts.unavailable && `官方不可用 ${counts.unavailable} 期`,
+    counts.notApplied && `未应用 ${counts.notApplied} 期`,
+    counts.skipped && `跳过 ${counts.skipped} 期，请重新核对`,
+  ].filter(Boolean).join(" · ");
 }
 
 export function BatchVerification(props: BatchVerificationProps) {
+  const selected = props.selection?.selected;
   const [message, setMessage] = useState("");
   const [stopping, setStopping] = useState(false);
   const stopped = useRef(false);
@@ -38,6 +49,9 @@ export function BatchVerification(props: BatchVerificationProps) {
     props.onRunningChange(true);
     setMessage("正在统计需要核对的期数…");
     const counts: VerificationCounts = {
+      won: 0,
+      notWon: 0,
+      bonusPending: 0,
       supplemented: 0,
       matched: 0,
       mismatch: 0,
@@ -51,14 +65,17 @@ export function BatchVerification(props: BatchVerificationProps) {
     let completed = 0;
     let started = false;
     try {
-      const batches = await planVerificationBatches(props.filters);
+      const plan = await planVerificationBatches(props.filters);
+      const batches = selected?.size
+        ? plan.map(({ ids }) => ({ ids: ids.filter((id) => selected.has(id)) })).filter(({ ids }) => ids.length)
+        : plan;
       if (stopped.current) {
         setMessage("已取消");
         return;
       }
       const total = batches.reduce((sum, batch) => sum + batch.ids.length, 0);
       if (!total) {
-        setMessage("当前筛选范围内没有需要补查的记录。");
+        setMessage("当前范围内没有可核对的开奖记录，请刷新后重试。");
         return;
       }
       started = true;
@@ -73,6 +90,9 @@ export function BatchVerification(props: BatchVerificationProps) {
         if (stopped.current || completed === total) break;
         setMessage(`核对中 ${completed} / ${total} 期 · ${summary(counts)}`);
         await new Promise((resolve) => setTimeout(resolve, 2000));
+      }
+      if (completed === total && counts.skipped === 0 && counts.unavailable === 0 && counts.notApplied === 0) {
+        props.selection?.clear();
       }
       setMessage(
         `${completed === total ? "已完成" : "已停止"} ${completed} / ${total} 期 · ${summary(counts)}`
@@ -89,7 +109,7 @@ export function BatchVerification(props: BatchVerificationProps) {
   }
 
   return (
-    <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-slate-200 bg-white p-3">
+    <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2">
       {props.running ? (
         <Button
           type="button"
@@ -103,12 +123,20 @@ export function BatchVerification(props: BatchVerificationProps) {
           {stopping ? "正在停止…" : "停止核对"}
         </Button>
       ) : (
-        <Button type="button" className="shrink-0 rounded-full" disabled={props.disabled} onClick={() => void start()}>
-          <ListChecks aria-hidden /> 批量补全
+        <Button type="button" className="h-10 shrink-0 rounded-full px-4" disabled={props.disabled} onClick={() => void start()}>
+          <ListChecks aria-hidden /> 批量核对
         </Button>
       )}
-      <div className="min-w-48 flex-1 text-sm text-slate-600" role="status">
-        {message || `${props.scopeLabel ?? "当前筛选范围"}。自动按官方公告补全奖级、更正期号并重算本账号奖金。`}
+      {!!selected?.size && !props.running && (
+        <button className="text-xs text-sky-900 underline" type="button" onClick={props.selection?.clear}>
+          清空选择
+        </button>
+      )}
+      <div className="order-first min-w-40 max-w-lg text-xs leading-5 text-slate-600" role="status">
+        {message || (selected?.size ? `已选 ${selected.size} 期` : props.scopeLabel)}
+        {!props.running && (
+          <p>{selected?.size ? `仅核对选中的 ${selected.size} 期` : "未勾选时核对全部筛选结果"}，自动按官方结果更正并重算。</p>
+        )}
       </div>
     </div>
   );

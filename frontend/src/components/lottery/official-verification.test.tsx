@@ -2,7 +2,7 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { vi } from "vitest";
 import { HistoryPanel } from "@/components/lottery/history-panel";
-import { VerificationDetails } from "@/components/lottery/official-verification";
+import { hasOutcomeConflict, VerificationDetails, verificationText } from "@/components/lottery/official-verification";
 import type { Ticket } from "@/types/lottery";
 
 const official = {
@@ -62,6 +62,25 @@ test("补全后显示官方来源，按奖级顺序展示明细", () => {
   expect(screen.getAllByText(/^[一二三]等奖$/).map((node) => node.textContent)).toEqual(["一等奖", "二等奖", "三等奖"]);
 });
 
+test("双方都未中奖时折叠奖级差异，命中或号码不同则仍然提示", () => {
+  const result = {
+    ...ticket,
+    official: { ...official, prizeOnlyDifference: true, differences: ["接口缺少奖级：一等奖"] },
+    officialTicket: { different: false, isWinning: false, prizeAmount: 0, prizeNames: [] },
+  };
+  render(<VerificationDetails result={result} />);
+  expect(screen.getByText("官方已核实")).toBeVisible();
+  expect(screen.getByText(/按官方数据复算 · 未中奖/)).toBeVisible();
+  expect(screen.getByText(/接口缺少奖级/)).not.toBeVisible();
+  expect(hasOutcomeConflict(result)).toBe(false);
+  expect(hasOutcomeConflict({ ...result, official })).toBe(true);
+  expect(verificationText(ticket)).toContain("官方中奖 · ¥ 10.00 · 有差异");
+  expect(verificationText({ ...result, verificationStatus: "partial", officialTicket: undefined,
+    myResult: { ticketCount: 1, wonCount: 0, pendingCount: 0, prizeAmount: 0,
+      official: { isWinning: true, different: true, prizeNames: ["六等奖"] } },
+  })).toContain("官方中奖 · 奖金待确认");
+});
+
 test("刷新失败时保留恢复入口并阻止采用失效公告", () => {
   const settlement = { ...official, changed: true };
   const stale = { ...ticket, settlement, official: { ...official, refreshFailed: true } };
@@ -111,7 +130,7 @@ test("历史票据的待核对入口使用开奖 ID，不触发重判或结算",
     onDeleteTicket: vi.fn(),
   };
   const view = render(<HistoryPanel {...props} selectedTicket={null} />);
-  expect(screen.getByRole("button", { name: "批量补全" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "批量核对" })).toBeEnabled();
   expect(screen.getByText("待核对")).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "核对" }));
   expect(onVerify).toHaveBeenCalledWith("my-draw", "my-ticket");
@@ -123,6 +142,28 @@ test("历史票据的待核对入口使用开奖 ID，不触发重判或结算",
   expect(onVerify).toHaveBeenCalledTimes(2);
   expect(onRecheckTicket).not.toHaveBeenCalled();
   expect(onSettle).not.toHaveBeenCalled();
+
+  const request = vi.fn().mockImplementation(async (url: string) => new Response(JSON.stringify({
+    flag: true,
+    data: url.includes("verification-batches")
+      ? [{ ids: ["my-draw", "other-draw"] }]
+      : { notWon: 1, applied: 1 },
+  })));
+  vi.stubGlobal("fetch", request);
+  try {
+    view.rerender(<HistoryPanel {...props} selectedTicket={null} tickets={[item, { ...item, id: "second" },
+      { ...item, id: "third", issue: "2026089", drawId: "other-draw" }]} />);
+    await user.click(screen.getByRole("checkbox", { name: "全选当前页期次" }));
+    await user.click(screen.getByRole("checkbox", { name: /2026089/ }));
+    expect(screen.getAllByRole("checkbox", { checked: true })).toHaveLength(2);
+    await user.click(screen.getByRole("button", { name: "批量核对" }));
+    expect(await screen.findByText(/已完成 1 \/ 1 期.*未中奖 1 期/)).toBeVisible();
+    expect(request.mock.calls[0][0]).toContain("purchasedOnly=true");
+    expect(JSON.parse(request.mock.calls[1][1].body)).toEqual({ ids: ["my-draw"], applyOfficial: true });
+    expect(props.onBatchRefresh).toHaveBeenCalledOnce();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 test("错期显示双方期号，取消不改号，确认时携带公告时间和官方期号", async () => {

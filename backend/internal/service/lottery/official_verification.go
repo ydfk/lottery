@@ -17,6 +17,7 @@ import (
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 const (
@@ -70,6 +71,7 @@ func compareOfficial(draw model.DrawResult, official *model.OfficialDraw) string
 	if formatNumbers(parseCSVNumbers(draw.RedNumbers)) != official.RedNumbers || formatNumbers(parseCSVNumbers(draw.BlueNumbers)) != official.BlueNumbers {
 		difference("开奖号码不同")
 	}
+	numbersMatch := len(official.Differences) == 0
 	levels := make(map[string]model.DrawPrize)
 	for _, prize := range draw.PrizeDetails {
 		name := officialPrizeName(strings.TrimSpace(prize.PrizeName))
@@ -123,6 +125,7 @@ func compareOfficial(draw model.DrawResult, official *model.OfficialDraw) string
 			break
 		}
 	}
+	official.PrizeOnlyDifference = numbersMatch && len(official.Differences) > 0
 	if mismatch {
 		return verificationMismatch
 	}
@@ -175,6 +178,8 @@ func verificationFailure(draw model.DrawResult, err error) string {
 	}
 }
 
+var errVerificationChanged = errors.New("开奖记录已更新，请重新核对")
+
 func recordVerification(draw *model.DrawResult, attempted time.Time, official *model.OfficialDraw, err error) error {
 	previous := draw.Official
 	draw.VerificationMessage = ""
@@ -202,13 +207,27 @@ func recordVerification(draw *model.DrawResult, attempted time.Time, official *m
 	draw.VerificationAttempt = &attempted
 	// 网络请求期间主数据可能重新同步，过期结果不得写回。
 	return db.DB.Transaction(func(tx *gorm.DB) error {
-		result := tx.Model(draw).Where("updated_at = ? AND (verification_attempt IS NULL OR verification_attempt < ?)", draw.UpdatedAt, attempted).
+		// SQLite 旧记录的时区、精度可能不同。事务内重新读取时间值，避免按字符串比较。
+		var latest model.DrawResult
+		readErr := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("updated_at", "verification_attempt", "issue", "lottery_code", "draw_date", "red_numbers", "blue_numbers").First(&latest, "id = ?", draw.Id).Error
+		if errors.Is(readErr, gorm.ErrRecordNotFound) {
+			return errVerificationChanged
+		}
+		if readErr != nil {
+			return readErr
+		}
+		if !latest.UpdatedAt.Equal(draw.UpdatedAt) || latest.Issue != draw.Issue || latest.LotteryCode != draw.LotteryCode ||
+			!latest.DrawDate.Equal(draw.DrawDate) || latest.RedNumbers != draw.RedNumbers || latest.BlueNumbers != draw.BlueNumbers ||
+			(latest.VerificationAttempt != nil && !latest.VerificationAttempt.Before(attempted)) {
+			return errVerificationChanged
+		}
+		result := tx.Model(draw).
 			Select("Official", "VerificationStatus", "VerificationAttempt", "VerificationMessage").UpdateColumns(draw)
 		if result.Error != nil {
 			return result.Error
 		}
 		if result.RowsAffected == 0 {
-			return fmt.Errorf("开奖记录已更新，请重新核对")
+			return errVerificationChanged
 		}
 		if needsPrizeRecalculation(previous, draw.Official) {
 			return recalculateHistory(tx, draw.LotteryCode, draw.Issue)

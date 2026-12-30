@@ -3,7 +3,7 @@ import { History, LayoutDashboard, List, ReceiptText, ScrollText, Sparkles } fro
 import { toast } from "sonner";
 import { AuthPanel } from "@/components/lottery/auth-panel";
 import { DashboardPanel } from "@/components/lottery/dashboard-panel";
-import { confirmOfficialResult, verificationLabels } from "@/components/lottery/official-verification";
+import { confirmOfficialResult, hasOutcomeConflict, verificationText } from "@/components/lottery/official-verification";
 import { DrawResultsPanel } from "@/components/lottery/draw-results-panel";
 import {
   LotteryDisplayModeToggle,
@@ -870,7 +870,7 @@ export default function App() {
     try {
       const updated = await verifyDraw(draw.id, ticketId);
       const { official, settlement } = updated;
-      if (official && (updated.verificationStatus === "mismatch" || updated.officialTicket?.different || settlement?.changed) &&
+      if (official && (hasOutcomeConflict(updated) || settlement?.changed) &&
           (official.correctedIssue || !settlement || settlement.changed) && confirmOfficialResult(updated)) {
         const result = await changeSettlement(draw.id, {
           source: "official", checkedAt: official.checkedAt, correctedIssue: official.correctedIssue, ticketId,
@@ -878,7 +878,7 @@ export default function App() {
         if (result) return result.draw;
       }
       if (official?.supplementedPrizes?.length && !official.refreshFailed) {
-        toast.success(`第 ${updated.issue} 期 · 官方已补全 ${official.supplementedPrizes.length} 个奖级，奖金和统计已更新`);
+        toast.success(`第 ${updated.issue} 期 · ${verificationText(updated)}`);
         const ticket = updated.verifiedTicket;
         if (ticket) setSelectedHistoryTicket((current) => current?.id === ticket.id ? ticket : current);
         await loadData(false);
@@ -887,7 +887,7 @@ export default function App() {
       if (updated.verificationMessage) {
         toast.warning(updated.verificationMessage);
       } else if (updated.verificationStatus) {
-        toast.info(`第 ${updated.issue} 期 · ${verificationLabels[updated.verificationStatus]}`);
+        toast.info(`第 ${updated.issue} 期 · ${verificationText(updated)}`);
       }
       if (drawFilters.verificationStatus && updated.verificationStatus !== drawFilters.verificationStatus) {
         await loadDrawResults(1, false, drawFilters);

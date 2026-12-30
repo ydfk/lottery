@@ -416,7 +416,7 @@ struct TicketRow: View {
             if !ticket.drawRedNumbers.isEmpty {
                 VerificationLabel(
                     status: ticket.verificationStatus, ticket: ticket.officialTicket,
-                    settlement: ticket.settlement, compact: true, supplemented: ticket.official?.isSupplemented == true
+                    settlement: ticket.settlement, compact: true, official: ticket.official
                 )
             }
             StatusPill(status: ticket.status)

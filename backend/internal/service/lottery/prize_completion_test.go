@@ -186,3 +186,56 @@ func TestResyncNumbersOnlyPreservesJisuPrizes(t *testing.T) {
 		t.Fatal("纯号码同步丢失奖级", err)
 	}
 }
+
+func TestOfficialOutcomeIndependentOfPrizeTable(t *testing.T) {
+	setupHistoryRepair(t)
+	owner := uuid.New()
+	draw := model.DrawResult{LotteryCode: "ssq", Issue: "2026150", RedNumbers: "05,07,15,18,27,32", BlueNumbers: "03", VerificationStatus: verificationPartial}
+	draw.Official = newOfficialDraw("中国福彩网", []int{5, 7, 15, 18, 27, 32}, []int{3})
+	if err := db.DB.Create(&draw).Error; err != nil {
+		t.Fatal(err)
+	}
+	buy := func(blue string) {
+		ticket := model.Ticket{UserID: &owner, LotteryCode: "ssq", Issue: draw.Issue, Status: TicketStatusNotWon,
+			Entries: []model.TicketEntry{{RedNumbers: "01,02,03,04,05,06", BlueNumbers: blue, Multiple: 2}}}
+		if err := db.DB.Create(&ticket).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func() *OfficialTicket {
+		page, err := QueryDrawResults(DrawQueryOptions{UserID: owner.String()})
+		if err != nil || len(page.Items) != 1 {
+			t.Fatal(err)
+		}
+		return page.Items[0].MyResult.Official
+	}
+	buy("15")
+	if result := check(); result == nil || result.Different || result.IsWinning {
+		t.Fatal("奖级不全时仍能确认未中奖", result)
+	}
+	buy("03")
+	if result := check(); result == nil || !result.Different || !result.IsWinning || result.PrizeAmount != nil {
+		t.Fatal("已命中不能因为缺奖金而显示未中奖或零元", result)
+	}
+	stubOfficialPage(t, func(*http.Request) string {
+		return `{"state":0,"result":[{"name":"双色球","code":"2026150","red":"05,07,15,18,27,32","blue":"03"}]}`
+	})
+	counts, err := VerifyDrawBatch(t.Context(), VerificationBatch{IDs: []uuid.UUID{draw.Id}, ApplyOfficial: true}, owner.String())
+	if err != nil || counts.Won != 1 || counts.NotWon != 0 || counts.BonusPending != 1 || counts.Applied != 0 {
+		t.Fatalf("缺少奖金时应统计已中奖但不覆盖金额 %+v %v", counts, err)
+	}
+	draw.Official.Prizes["六等奖"] = model.OfficialPrize{SingleBonus: 5, WinnerCount: 1}
+	if err := db.DB.Save(&draw).Error; err != nil {
+		t.Fatal(err)
+	}
+	if result := check(); result == nil || !result.IsWinning || result.PrizeAmount == nil || *result.PrizeAmount != 10 {
+		t.Fatal("应按本期实际命中的奖级汇总", result)
+	}
+	draw.Official.RefreshFailed = true
+	if err := db.DB.Save(&draw).Error; err != nil {
+		t.Fatal(err)
+	}
+	if result := check(); result != nil {
+		t.Fatal("官网刷新失败不得显示已双重确认", result)
+	}
+}

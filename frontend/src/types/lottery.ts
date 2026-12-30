@@ -29,6 +29,9 @@ export interface SettlementResult {
 export type SettleDraw = (id: string, request: SettlementRequest) => Promise<SettlementResult | undefined>;
 
 export interface VerificationCounts {
+  won: number;
+  notWon: number;
+  bonusPending: number;
   supplemented: number;
   applied: number;
   corrected: number;
@@ -50,6 +53,7 @@ export interface OfficialVerification {
   };
   verificationStatus?: VerificationStatus;
   official?: {
+    prizeOnlyDifference?: boolean;
     supplementedPrizes?: string[];
     correctedIssue?: string;
     correctionDate?: string;
@@ -70,7 +74,7 @@ export interface OfficialVerification {
 }
 
 export interface DrawResult extends OfficialVerification {
-  myResult?: { ticketCount: number; wonCount: number; pendingCount: number; prizeAmount: number };
+  myResult?: { ticketCount: number; wonCount: number; pendingCount: number; prizeAmount: number; official?: OfficialVerification["officialTicket"] };
   verifiedTicket?: Ticket;
   id: string;
   createdAt: string;

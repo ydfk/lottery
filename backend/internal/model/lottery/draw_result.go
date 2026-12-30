@@ -14,7 +14,8 @@ type OfficialPrize struct {
 }
 
 type OfficialDraw struct {
-	SupplementedPrizes []string `json:"supplementedPrizes,omitempty"`
+	PrizeOnlyDifference bool     `json:"prizeOnlyDifference,omitempty"`
+	SupplementedPrizes  []string `json:"supplementedPrizes,omitempty"`
 
 	// 同日公告的期号与本地不同时仅作为更正候选，确认前不参与判奖。
 	CorrectedIssue string                   `json:"correctedIssue,omitempty"`

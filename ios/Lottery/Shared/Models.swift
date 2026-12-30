@@ -170,6 +170,7 @@ struct DashboardTrendPoint: Codable, Identifiable, Sendable {
 }
 
 struct DrawOutcome: Codable, Sendable {
+    var official: OfficialTicket?
     let ticketCount: Int
     let wonCount: Int
     let pendingCount: Int

@@ -9,6 +9,7 @@ import {
 } from "react";
 import { format } from "date-fns";
 import { ArrowDownWideNarrow, ChevronDown, Pencil, SlidersHorizontal } from "lucide-react";
+import { useBatchSelection, type BatchSelection } from "./batch-selection";
 import { BatchVerification } from "@/components/lottery/batch-verification";
 import { VerificationBadge } from "@/components/lottery/official-verification";
 import { Badge } from "@/components/ui/badge";
@@ -102,6 +103,7 @@ const sortOptions = [
 ];
 
 function HistoryTable(props: TicketVerificationProps & {
+  selection?: BatchSelection;
   items: Ticket[];
   recheckPending: boolean;
   onSelectTicket: (ticket: Ticket) => void;
@@ -116,6 +118,7 @@ function HistoryTable(props: TicketVerificationProps & {
         <Table className="min-w-[1120px]">
           <TableHeader>
             <TableRow className="bg-slate-50/80">
+              {props.selection && <TableHead className="w-10 pl-4">{props.selection.checkbox("全选当前页期次", !!props.verifyingId)}</TableHead>}
               <TableHead className="pl-4">彩种</TableHead>
               <TableHead>来源</TableHead>
               <TableHead>期号</TableHead>
@@ -130,6 +133,11 @@ function HistoryTable(props: TicketVerificationProps & {
           <TableBody>
             {items.map((ticket) => (
               <TableRow key={ticket.id}>
+                {props.selection && (
+                  <TableCell className="w-10 pl-4">
+                    {props.selection.checkbox(`选择${getLotteryDisplayName(ticket.lotteryCode)}第${ticket.issue}期`, !!props.verifyingId, ticket.drawId ?? "")}
+                  </TableCell>
+                )}
                 <TableCell className="pl-4">
                   <Badge variant="secondary">{getLotteryDisplayName(ticket.lotteryCode)}</Badge>
                 </TableCell>
@@ -251,6 +259,7 @@ export function HistoryPanel(props: HistoryPanelProps) {
     onDeleteTicket,
   } = props;
   const loadMoreTriggerRef = useRef<HTMLDivElement | null>(null);
+  const selection = useBatchSelection(tickets.map((ticket) => ticket.drawId ?? ""), JSON.stringify([displayMode, filters]));
   const [batchRunning, setBatchRunning] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [, startTransition] = useTransition();
@@ -321,14 +330,26 @@ export function HistoryPanel(props: HistoryPanelProps) {
 
   return (
     <div className="space-y-6">
-      <fieldset disabled={batchRunning} className="min-w-0 rounded-[1.6rem] border border-white/60 bg-white/88 p-4 shadow-[0_16px_40px_rgba(15,23,42,0.08)] backdrop-blur">
+      <section className="min-w-0 rounded-[1.6rem] border border-white/60 bg-white/88 p-4 shadow-[0_16px_40px_rgba(15,23,42,0.08)] backdrop-blur">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <Badge className="bg-slate-900 text-white hover:bg-slate-900">历史</Badge>
             <h2 className="text-base font-semibold text-slate-950">记录</h2>
             <span className="text-xs text-slate-500">{total} 条</span>
           </div>
-          <div className="flex items-center gap-2">
+          {props.onBatchRefresh && (
+            <BatchVerification
+              key={JSON.stringify(filters)}
+              selection={selection}
+              scopeLabel={`仅核对已购票期次 · ${activeFilterLabels.join(" · ") || "全部购买历史"} · 共 ${total} 张票`}
+              filters={{ lotteryCode: filters.lotteryCode, ticketStatus: filters.status, purchasedOnly: true, issue: "", drawDate: "", sort: "latest" }}
+              running={batchRunning}
+              onRunningChange={setBatchRunning}
+              disabled={loading || loadingMore || !!props.verifyingId || !!recheckPending || !total}
+              onRefresh={props.onBatchRefresh}
+            />
+          )}
+          <fieldset disabled={batchRunning} className="flex min-w-0 flex-wrap items-center gap-2">
             {hasActiveFilters && !filtersOpen ? (
               <div className="hidden items-center gap-2 sm:flex">
                 {activeFilterLabels.map((label) => (
@@ -364,9 +385,10 @@ export function HistoryPanel(props: HistoryPanelProps) {
                 className={`size-4 text-slate-400 transition ${filtersOpen ? "rotate-180" : ""}`}
               />
             </button>
-          </div>
+          </fieldset>
         </div>
 
+        <fieldset disabled={batchRunning} className="min-w-0">
         {filtersOpen ? (
           <div className="mt-4 space-y-3">
             <div className="grid gap-3 sm:grid-cols-[1fr_1fr]">
@@ -432,19 +454,8 @@ export function HistoryPanel(props: HistoryPanelProps) {
             </div>
           </div>
         ) : null}
-      </fieldset>
-
-      {props.onBatchRefresh && (
-        <BatchVerification
-          key={JSON.stringify(filters)}
-          scopeLabel={`仅核对已购票期次 · ${activeFilterLabels.join(" · ") || "全部购买历史"} · 共 ${total} 张票`}
-          filters={{ lotteryCode: filters.lotteryCode, ticketStatus: filters.status, purchasedOnly: true, issue: "", drawDate: "", sort: "latest" }}
-          running={batchRunning}
-          onRunningChange={setBatchRunning}
-          disabled={loading || loadingMore || !!props.verifyingId || !!recheckPending || !total}
-          onRefresh={props.onBatchRefresh}
-        />
-      )}
+        </fieldset>
+      </section>
 
       {loading ? (
         <Card className="border-white/60 bg-white/85 backdrop-blur">
@@ -456,6 +467,7 @@ export function HistoryPanel(props: HistoryPanelProps) {
         <>
           {isWebDisplay ? (
             <HistoryTable
+              selection={props.onBatchRefresh ? selection : undefined}
               items={tickets}
               verifyingId={batchRunning ? "batch" : props.verifyingId}
               onVerify={props.onVerify}

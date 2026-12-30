@@ -28,7 +28,7 @@ func compareTicket(ticket model.Ticket, official *model.OfficialDraw) *OfficialT
 	complete := true
 	for _, entry := range ticket.Entries {
 		prize, known := judgeOfficial(ticket.LotteryCode, issue, entry.RedNumbers, entry.BlueNumbers, entry.IsAdditional, official)
-		if prize.PrizeName != entry.PrizeName || prize.IsWinning != entry.IsWinning {
+		if prize.IsWinning != entry.IsWinning || (prize.IsWinning && prize.PrizeName != entry.PrizeName) {
 			result.Different = true
 		}
 		if !prize.IsWinning {

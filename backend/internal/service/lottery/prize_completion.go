@@ -41,6 +41,7 @@ func compareAndComplete(draw model.DrawResult, official *model.OfficialDraw) str
 		return status
 	}
 	official.Differences = []string{}
+	official.PrizeOnlyDifference = false
 	return verificationMatched
 }
 

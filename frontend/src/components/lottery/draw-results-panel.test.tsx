@@ -181,7 +181,7 @@ test("筛选差异并独立核对，列表移除后详情仍展示本次结果",
   await user.selectOptions(screen.getByLabelText("官方核对状态"), "mismatch");
   expect(change).toHaveBeenCalledWith({ ...props.filters, verificationStatus: "mismatch" });
   await user.click(screen.getByRole("button", { name: /查看.*双色球第2026080期开奖详情/ }));
-  await user.click(screen.getByRole("button", { name: "官方核对并补全" }));
+  await user.click(screen.getByRole("button", { name: "官方核对" }));
   expect(verify).toHaveBeenCalledWith(item);
   expect(props.onCompleteDraw).not.toHaveBeenCalled();
   view.rerender(<DrawResultsPanel {...props} items={[]} />);
@@ -256,7 +256,7 @@ test("待核对列表可直接核对，并可按筛选条件批量核对未加�
   const response = (data: unknown) => new Response(JSON.stringify({ flag: true, data }));
   const request = vi.fn().mockImplementation(async (url: string) => url.includes("verification-batches")
     ? response([{ ids: [draw.id, "unloaded"] }])
-    : response({ matched: 1, mismatch: 1, applied: 1, corrected: 1, notApplied: 0, skipped: 0, partial: 0, unavailable: 0 }));
+    : response({ won: 1, notWon: 0, matched: 1, mismatch: 1, applied: 1, corrected: 1, notApplied: 0, skipped: 0, partial: 0, unavailable: 0 }));
   vi.stubGlobal("fetch", request);
   try {
     render(
@@ -280,17 +280,17 @@ test("待核对列表可直接核对，并可按筛选条件批量核对未加�
         onCompleteDraw={vi.fn()}
       />
     );
-    expect(screen.getByRole("button", { name: "批量补全" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "批量核对" })).toBeEnabled();
     await user.click(screen.getByRole("button", { name: "开奖列表" }));
     expect(screen.getByText("已中奖 · ¥ 15")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "核对" }));
     expect(verify).toHaveBeenCalledWith(purchased);
     expect(screen.queryByText("开奖详情")).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "批量补全" }));
+    await user.click(screen.getByRole("button", { name: "批量核对" }));
     expect(confirm).not.toHaveBeenCalled();
     expect(request.mock.calls[0][0]).toContain("lotteryCode=ssq");
     expect(request.mock.calls[0][0]).toContain("verificationStatus=pending");
-    expect(await screen.findByText(/已完成 2 \/ 2 期 · 一致 1 · 差异 1.*已应用 1（更正期号 1）/)).toBeInTheDocument();
+    expect(await screen.findByText(/已完成 2 \/ 2 期 · 已中奖 1 期 · 未中奖 0 期.*更正期号 1 期/)).toBeInTheDocument();
     expect(request).toHaveBeenCalledTimes(2);
     expect(request.mock.calls[1][1].body).toBe(JSON.stringify({ ids: [draw.id, "unloaded"], applyOfficial: true }));
     expect(refresh).toHaveBeenCalledOnce();
