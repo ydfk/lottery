@@ -310,12 +310,19 @@ func GenerateRecommendation(c *fiber.Ctx) error {
 // @Failure 500 {object} ErrorResponse
 // @Router /lotteries/{code}/draws/sync [post]
 func SyncDraws(c *fiber.Ctx) error {
+	userID, err := currentUserID(c)
+	if err != nil {
+		return err
+	}
 	request, err := parseSyncDrawRequest(c)
 	if err != nil {
 		return response.Error(c, err.Error(), fiber.StatusBadRequest)
 	}
 	data, err := lotteryService.SyncLatestDraw(c.Context(), c.Params("code"), request.Issue)
 	if err != nil {
+		return err
+	}
+	if err := lotteryService.AttachSettlement(userID, data.Draw); err != nil {
 		return err
 	}
 	return response.Success(c, data)

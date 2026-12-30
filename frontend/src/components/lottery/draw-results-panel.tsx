@@ -19,6 +19,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { VerificationBadge, VerificationDetails, verificationLabels } from "@/components/lottery/official-verification";
 import { DetailSheet } from "@/components/lottery/detail-sheet";
 import { LotteryNumberTrend } from "@/components/lottery/lottery-number-trend";
 import { NumberBalls } from "@/components/lottery/number-balls";
@@ -32,7 +33,7 @@ import {
   lotteryDisplayOptions,
 } from "@/lib/lottery-display";
 import { cn } from "@/lib/utils";
-import type { DrawResult, DrawResultFilters } from "@/types/lottery";
+import type { DrawResult, DrawResultFilters, SettleDraw } from "@/types/lottery";
 
 interface DrawResultsPanelProps {
   displayMode: LotteryDisplayMode;
@@ -48,8 +49,10 @@ interface DrawResultsPanelProps {
   onFiltersChange: (filters: DrawResultFilters) => void;
   onLoadMore: () => void;
   onRetryTrend: (lotteryCode: TrendLotteryCode) => void;
+  onSettle?: SettleDraw;
+  onVerifyDraw: (draw: DrawResult) => Promise<DrawResult | undefined>;
   onSyncIssue: (lotteryCode: string, issue: string) => void;
-  onCompleteDraw: (draw: DrawResult) => void;
+  onCompleteDraw: (draw: DrawResult) => Promise<DrawResult | undefined>;
 }
 
 const sortOptions = [
@@ -124,6 +127,7 @@ function DrawHistoryTable(props: {
             <TableRow className="bg-slate-50/80">
               <TableHead className="pl-4">彩种</TableHead>
               <TableHead>期号</TableHead>
+              <TableHead>官方核对</TableHead>
               <TableHead>开奖日期</TableHead>
               <TableHead>开奖号码</TableHead>
               <TableHead>一等奖</TableHead>
@@ -157,6 +161,9 @@ function DrawHistoryTable(props: {
                   第 {formatLotteryIssue(item.lotteryCode, item.issue)} 期
                 </TableCell>
                 <TableCell className="text-slate-600">
+                  <VerificationBadge result={item} />
+                </TableCell>
+                <TableCell className="text-slate-600">
                   {formatLotteryDrawDate(item.drawDate)}
                 </TableCell>
                 <TableCell className="min-w-[240px]">
@@ -186,6 +193,8 @@ function DrawDetailSheet(props: {
   draw: DrawResult | null;
   completePendingId: string;
   onCompleteDraw: (draw: DrawResult) => void;
+  onSettle?: SettleDraw;
+  onVerify: (draw: DrawResult) => void;
   onOpenChange: (open: boolean) => void;
 }) {
   const { draw, completePendingId, onCompleteDraw, onOpenChange } = props;
@@ -204,7 +213,7 @@ function DrawDetailSheet(props: {
             onClick={() => onCompleteDraw(draw)}
           >
             <RefreshCw className="mr-1.5 size-4" />
-            {completePendingId === draw.id ? "补全中" : "补全"}
+            {completePendingId === draw.id ? "处理中" : "补全"}
           </Button>
         ) : undefined
       }
@@ -223,9 +232,25 @@ function DrawDetailSheet(props: {
           </div>
 
           <div className="flex flex-wrap items-center gap-3 rounded-[1.4rem] bg-slate-50 px-4 py-4">
-            <span className="text-sm font-medium text-slate-700">开奖号码</span>
+            <span className="text-sm font-medium text-slate-700">接口开奖号码</span>
             <NumberBalls redNumbers={draw.redNumbers} blueNumbers={draw.blueNumbers} compact />
           </div>
+
+          <VerificationDetails
+            result={draw}
+            onSettle={props.onSettle}
+            disabled={completePendingId === draw.id}
+            action={
+              <Button
+                type="button"
+                variant="outline"
+                disabled={completePendingId === draw.id}
+                onClick={() => props.onVerify(draw)}
+              >
+                官方核对
+              </Button>
+            }
+          />
 
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
             <DrawInfoItem
@@ -330,6 +355,7 @@ export function DrawResultsPanel(props: DrawResultsPanelProps) {
     deferredFilters.lotteryCode ||
     deferredFilters.issue ||
     deferredFilters.drawDate ||
+    deferredFilters.verificationStatus ||
     deferredFilters.sort !== "latest"
   );
   const activeFilterLabels = useMemo(() => {
@@ -339,6 +365,9 @@ export function DrawResultsPanel(props: DrawResultsPanelProps) {
     }
     if (deferredFilters.issue) {
       labels.push(`第 ${deferredFilters.issue} 期`);
+    }
+    if (deferredFilters.verificationStatus) {
+      labels.push(verificationLabels[deferredFilters.verificationStatus]);
     }
     if (deferredFilters.drawDate) {
       labels.push(`${deferredFilters.drawDate} 开奖`);
@@ -386,6 +415,13 @@ export function DrawResultsPanel(props: DrawResultsPanelProps) {
       setFiltersOpen(true);
     }
   }, [hasActiveFilters]);
+
+  async function refreshDetail(draw: DrawResult, refresh: DrawResultsPanelProps["onVerifyDraw"]) {
+    const updated = await refresh(draw);
+    if (updated) {
+      setSelectedDraw((current) => current?.id === updated.id ? updated : current);
+    }
+  }
 
   function updateFilters(nextFilters: DrawResultFilters) {
     startTransition(() => {
@@ -520,14 +556,28 @@ export function DrawResultsPanel(props: DrawResultsPanelProps) {
               </Button>
             </div>
             <p className="mt-2 text-xs text-slate-500">
-              手动调用第三方接口同步指定期号，已存在会覆盖，不存在会新增。
+              同步仅更新极速数据。官方核对按服务器计划执行，也可在开奖详情中手动核对。
             </p>
           </div>
         ) : null}
 
         {!showTrend && filtersOpen ? (
           <div className="mt-4 space-y-3">
-            <div className="grid gap-3 md:grid-cols-[1fr_1fr_1fr_1fr]">
+            <div className="grid gap-3 md:grid-cols-3 xl:grid-cols-5">
+              <select
+                aria-label="官方核对状态"
+                className="h-11 rounded-2xl border border-slate-200 bg-white px-4 text-sm text-slate-700"
+                value={filters.verificationStatus ?? ""}
+                onChange={(event) => updateFilters({
+                  ...filters,
+                  verificationStatus: (event.target.value || undefined) as DrawResultFilters["verificationStatus"],
+                })}
+              >
+                <option value="">全部核对状态</option>
+                {Object.entries(verificationLabels).map(([value, label]) => (
+                  <option key={value} value={value}>{label}</option>
+                ))}
+              </select>
               <select
                 className="h-11 rounded-2xl border border-slate-200 bg-white px-4 text-sm text-slate-700 outline-none transition focus:border-slate-400"
                 value={filters.lotteryCode}
@@ -628,7 +678,13 @@ export function DrawResultsPanel(props: DrawResultsPanelProps) {
       <DrawDetailSheet
         draw={selectedDraw}
         completePendingId={completePendingId}
-        onCompleteDraw={onCompleteDraw}
+        onSettle={props.onSettle && (async (id, request) => {
+          const result = await props.onSettle?.(id, request);
+          if (result) setSelectedDraw((current) => current?.id === id ? result.draw : current);
+          return result;
+        })}
+        onCompleteDraw={(draw) => void refreshDetail(draw, onCompleteDraw)}
+        onVerify={(draw) => void refreshDetail(draw, props.onVerifyDraw)}
         onOpenChange={(open) => setSelectedDraw(open ? selectedDraw : null)}
       />
     </div>

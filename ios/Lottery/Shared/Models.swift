@@ -185,9 +185,13 @@ struct DrawResult: Codable, Identifiable, Sendable {
     let source: String
     let rawPayload: String
     let prizeDetails: [DrawPrize]
+    var verificationStatus: VerificationStatus?
+    var official: OfficialDraw?
+    var settlement: SettlementInfo?
 }
 
 struct DrawQuery: Equatable, Sendable {
+    var verificationStatus: VerificationStatus?
     var page = 1
     var pageSize = 20
     var lotteryCode = ""
@@ -279,6 +283,11 @@ struct Ticket: Codable, Identifiable, Sendable {
     let drawRedNumbers: String
     let drawBlueNumbers: String
     let recommendation: TicketRecommendation?
+    var verificationStatus: VerificationStatus?
+    var official: OfficialDraw?
+    var settlement: SettlementInfo?
+    var officialTicket: OfficialTicket?
+    var drawId: String?
 }
 
 struct TicketEntry: Codable, Identifiable, Sendable {
@@ -356,6 +365,7 @@ struct SyncResult: Codable, Sendable {
     let issue: String?
     let requestedCount: Int
     let syncedCount: Int
+    var draw: DrawResult?
 }
 
 struct DeleteResult: Codable, Sendable {

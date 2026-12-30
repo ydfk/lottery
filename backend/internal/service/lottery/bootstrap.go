@@ -39,6 +39,9 @@ func repairLotteryState() error {
 }
 
 func hasScheduledLotteries() bool {
+	if len(scheduledOfficialJobs()) > 0 {
+		return true
+	}
 	if config.Current.Compensation.Enabled {
 		for _, job := range config.Current.Compensation.Jobs {
 			if job.Enabled && job.Cron != "" && job.Type != "" {

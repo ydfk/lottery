@@ -41,7 +41,7 @@ func RecheckRecommendation(ctx context.Context, code string, recommendationID st
 
 func EvaluateRecommendationsByIssue(code string, issue string) error {
 	recommendations := make([]model.Recommendation, 0)
-	if err := db.DB.Preload("Entries").Where("lottery_code = ? AND issue = ?", code, issue).Find(&recommendations).Error; err != nil {
+	if err := db.DB.Preload("Entries").Where("lottery_code = ? AND issue IN ?", code, issueAliases(code, issue)).Find(&recommendations).Error; err != nil {
 		return err
 	}
 	if len(recommendations) == 0 {
@@ -52,49 +52,60 @@ func EvaluateRecommendationsByIssue(code string, issue string) error {
 	if err := findRecommendationSettlementDraw(code, issue, &draw); err != nil {
 		if _, syncErr := SyncLatestDraw(context.Background(), code, issue); syncErr == nil {
 			if retryErr := findRecommendationSettlementDraw(code, issue, &draw); retryErr == nil {
-				return evaluateRecommendationsWithDraw(recommendations, code, draw)
+				return evaluateRecommendationsWithDraw(recommendations, draw)
 			}
 		}
 		return nil
 	}
-	return evaluateRecommendationsWithDraw(recommendations, code, draw)
+	return evaluateRecommendationsWithDraw(recommendations, draw)
 }
 
-func evaluateRecommendationsWithDraw(recommendations []model.Recommendation, code string, draw model.DrawResult) error {
-	prizeMap := make(map[string]float64, len(draw.PrizeDetails))
-	for _, prize := range draw.PrizeDetails {
-		prizeMap[normalizePrizeName(prize.PrizeName)] = prize.SingleBonus
-	}
-
-	checkedAt := time.Now()
+func evaluateRecommendationsWithDraw(recommendations []model.Recommendation, draw model.DrawResult) error {
 	for _, recommendation := range recommendations {
-		totalPrize := 0.0
-		for _, entry := range recommendation.Entries {
-			result := JudgeNumbers(code, entry.RedNumbers, entry.BlueNumbers, false, draw, prizeMap)
-			entry.IsWinning = result.IsWinning
-			entry.PrizeName = result.PrizeName
-			entry.PrizeAmount = result.PrizeAmount
-			entry.MatchSummary = result.MatchSummary
-			totalPrize += result.PrizeAmount
-			if err := db.DB.Save(&entry).Error; err != nil {
+		err := db.DB.Transaction(func(tx *gorm.DB) error {
+			current, err := lockedDraw(tx, draw.Id)
+			if err != nil {
 				return err
 			}
-		}
-
-		recommendation.CheckedAt = &checkedAt
-		recommendation.PrizeAmount = totalPrize
-		if err := db.DB.Omit("Entries").Save(&recommendation).Error; err != nil {
+			selected, err := selectedOfficial(tx, recommendation.UserID, current.LotteryCode, current.Issue)
+			if err != nil {
+				return err
+			}
+			return settleRecommendation(tx, recommendation, newSettlementJudge(current, selected))
+		})
+		if err != nil {
 			return err
 		}
 	}
-
 	return nil
+}
+
+func settleRecommendation(tx *gorm.DB, recommendation model.Recommendation, judge settlementJudge) error {
+	total := 0.0
+	for _, entry := range recommendation.Entries {
+		result, err := judge(entry.RedNumbers, entry.BlueNumbers, false)
+		if err != nil {
+			return err
+		}
+		entry.IsWinning = result.IsWinning
+		entry.PrizeName = result.PrizeName
+		entry.PrizeAmount = result.PrizeAmount
+		entry.MatchSummary = result.MatchSummary
+		total += result.PrizeAmount
+		if err := tx.Model(&entry).Select("IsWinning", "PrizeName", "PrizeAmount", "MatchSummary").Updates(&entry).Error; err != nil {
+			return err
+		}
+	}
+	checked := time.Now()
+	recommendation.CheckedAt = &checked
+	recommendation.PrizeAmount = total
+	return tx.Model(&recommendation).Select("CheckedAt", "PrizeAmount").Updates(&recommendation).Error
 }
 
 func findRecommendationSettlementDraw(code string, issue string, draw *model.DrawResult) error {
 	items := make([]model.DrawResult, 0)
 	if err := db.DB.Preload("PrizeDetails").
-		Where("lottery_code = ? AND issue = ?", code, issue).
+		Where("lottery_code = ? AND issue IN ?", code, issueAliases(code, issue)).
 		Order("created_at desc").
 		Find(&items).Error; err != nil {
 		return err

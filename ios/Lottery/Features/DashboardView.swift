@@ -90,6 +90,9 @@ struct DashboardView: View {
         .toolbar { accountMenu }
         .refreshable { await model.load(using: session.api) }
         .task { await model.load(using: session.api) }
+        .onChange(of: session.ticketHistoryRevision) { _, _ in
+            Task { await model.load(using: session.api) }
+        }
         .sheet(isPresented: $showsPasskeyManagement) {
             PasskeyManagementView()
         }

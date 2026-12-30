@@ -2,6 +2,7 @@ package lottery
 
 import (
 	"context"
+	"time"
 
 	"go-fiber-starter/pkg/config"
 	"go-fiber-starter/pkg/logger"
@@ -13,6 +14,7 @@ func startSyncLoop(ctx context.Context) {
 	scheduler := cron.New(cron.WithSeconds())
 
 	registerCompensationJobs(ctx, scheduler)
+	registerOfficialJobs(ctx, scheduler)
 
 	for _, definition := range ListDefinitions() {
 		code := definition.Code
@@ -79,6 +81,37 @@ func registerCompensationJobs(ctx context.Context, scheduler *cron.Cron) {
 		})
 		if err != nil {
 			logger.Warn("忽略非法补偿 cron 配置 %s: %v", job.Name, err)
+		}
+	}
+}
+
+func scheduledOfficialJobs() map[string]string {
+	jobs := make(map[string]string)
+	for _, lottery := range config.Current.Lotteries {
+		if !lottery.Enabled || (lottery.Code != "ssq" && lottery.Code != "dlt") {
+			continue
+		}
+		// 旧配置沿用极速同步开关，避免在已关闭定时同步的环境中新增请求。
+		rule := lottery.OfficialVerification
+		if rule == nil {
+			rule = &config.OfficialVerificationConfig{Enabled: lottery.Sync.Enabled}
+		}
+		if rule.Enabled {
+			jobs[lottery.Code] = resolveValue(rule.Cron, "0 30 3,8,22 * * *")
+		}
+	}
+	return jobs
+}
+
+func registerOfficialJobs(ctx context.Context, scheduler *cron.Cron) {
+	for code, schedule := range scheduledOfficialJobs() {
+		_, err := scheduler.AddFunc(schedule, func() {
+			if err := verifyScheduledDraw(ctx, code, time.Now()); err != nil {
+				logger.Warn("定时核对 %s 开奖失败: %v", code, err)
+			}
+		})
+		if err != nil {
+			logger.Warn("忽略非法官方核对 cron 配置 %s: %v", code, err)
 		}
 	}
 }

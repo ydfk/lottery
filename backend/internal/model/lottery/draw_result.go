@@ -8,7 +8,33 @@ import (
 	"github.com/google/uuid"
 )
 
+type OfficialPrize struct {
+	WinnerCount int     `json:"winnerCount"`
+	SingleBonus float64 `json:"singleBonus"`
+}
+
+type OfficialDraw struct {
+	Source        string                   `json:"source"`
+	CheckedAt     time.Time                `json:"checkedAt"`
+	RedNumbers    string                   `json:"redNumbers"`
+	BlueNumbers   string                   `json:"blueNumbers"`
+	Prizes        map[string]OfficialPrize `json:"prizes"`
+	Differences   []string                 `json:"differences"`
+	RefreshFailed bool                     `json:"refreshFailed"`
+}
+
+// 每个账号按彩种和规范期号保存自己确认的官方公告，后续同步不改写此快照。
+type IssueSettlement struct {
+	UserID      uuid.UUID    `gorm:"type:uuid;primaryKey"`
+	LotteryCode string       `gorm:"size:32;primaryKey"`
+	Issue       string       `gorm:"size:32;primaryKey"`
+	Official    OfficialDraw `gorm:"serializer:json;type:text;not null"`
+}
+
 type DrawResult struct {
+	VerificationStatus  string        `gorm:"size:16;index" json:"verificationStatus,omitempty"`
+	Official            *OfficialDraw `gorm:"serializer:json;type:text" json:"official,omitempty"`
+	VerificationAttempt *time.Time    `json:"-"`
 	base.BaseModel
 	LotteryCode     string      `gorm:"uniqueIndex:idx_lottery_issue;size:32" json:"lotteryCode"`
 	Issue           string      `gorm:"uniqueIndex:idx_lottery_issue;size:32" json:"issue"`

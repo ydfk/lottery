@@ -152,9 +152,9 @@ func buildRecommendationDetail(recommendation model.Recommendation, userID strin
 	if err == nil && len(tickets) > 0 {
 		detail.IsPurchased = true
 		detail.PurchasedCount = len(tickets)
-		detail.PurchasedTickets = make([]TicketDetail, 0, len(tickets))
-		for _, ticket := range tickets {
-			detail.PurchasedTickets = append(detail.PurchasedTickets, *buildTicketDetail(ticket))
+		detail.PurchasedTickets, err = buildTicketDetails(tickets)
+		if err != nil {
+			return nil, err
 		}
 	}
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
@@ -165,6 +165,14 @@ func buildRecommendationDetail(recommendation model.Recommendation, userID strin
 	if err := findRecommendationDisplayDraw(recommendation.LotteryCode, recommendation.Issue, &draw); err == nil {
 		detail.DrawRedNumbers = draw.RedNumbers
 		detail.DrawBlueNumbers = draw.BlueNumbers
+		selected, err := selectedOfficial(db.DB, recommendation.UserID, recommendation.LotteryCode, recommendation.Issue)
+		if err != nil {
+			return nil, err
+		}
+		if selected != nil {
+			detail.DrawRedNumbers = selected.RedNumbers
+			detail.DrawBlueNumbers = selected.BlueNumbers
+		}
 	} else if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, err
 	}
@@ -175,7 +183,7 @@ func buildRecommendationDetail(recommendation model.Recommendation, userID strin
 func findRecommendationDisplayDraw(code string, issue string, draw *model.DrawResult) error {
 	items := make([]model.DrawResult, 0)
 	if err := db.DB.Select("id", "red_numbers", "blue_numbers", "raw_payload").
-		Where("lottery_code = ? AND issue = ?", code, issue).
+		Where("lottery_code = ? AND issue IN ?", code, issueAliases(code, issue)).
 		Order("created_at desc").
 		Find(&items).Error; err != nil {
 		return err

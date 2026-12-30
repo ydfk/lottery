@@ -2,6 +2,26 @@ import Foundation
 
 struct LoginPayload: Encodable { let username: String; let password: String }
 struct RecognizePayload: Encodable { let uploadId: String; let ocrText: String? }
+struct SettlementPayload: Encodable {
+    let source: String
+    let checkedAt: String?
+    let ticketId: String?
+}
+
+struct SettlementInfo: Codable, Sendable {
+    let checkedAt: String
+    let redNumbers: String
+    let blueNumbers: String
+    let changed: Bool
+}
+
+struct SettlementResult: Decodable, Sendable {
+    let draw: DrawResult
+    let ticket: Ticket?
+    let ticketCount: Int
+    let recommendationCount: Int
+}
+
 struct SyncPayload: Encodable { let issue: String }
 
 struct TicketEntryPayload: Codable, Sendable {
@@ -181,10 +201,27 @@ extension APIClient {
             query.append(URLQueryItem(name: "lotteryCode", value: options.lotteryCode))
         }
         if !options.issue.isEmpty { query.append(URLQueryItem(name: "issue", value: options.issue)) }
+        if let status = options.verificationStatus {
+            query.append(URLQueryItem(name: "verificationStatus", value: status.rawValue))
+        }
         if !options.drawDate.isEmpty {
             query.append(URLQueryItem(name: "drawDate", value: options.drawDate))
         }
         return try await request("lotteries/draws/history", query: query)
+    }
+
+    func settleDraw(id: String, payload: SettlementPayload) async throws -> SettlementResult {
+        let body = try jsonBody(payload)
+        return try await request(
+            "lotteries/draws/\(id)/settlement",
+            method: "POST",
+            body: body,
+            contentType: "application/json"
+        )
+    }
+
+    func verifyDraw(id: String) async throws -> DrawResult {
+        try await request("lotteries/draws/\(id)/verify", method: "POST")
     }
 
     func syncDraw(code: String, issue: String) async throws -> SyncResult {

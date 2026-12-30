@@ -130,7 +130,7 @@ struct HistoryView: View {
         .task { await model.load(using: session.api, reset: true) }
         .onChange(of: session.selectedTab) { _, tab in if tab == .history { reload() } }
         .onChange(of: session.ticketHistoryRevision) { _, _ in reload() }
-        .sheet(item: $selected) { ticketDetail($0) }
+        .sheet(item: $selected) { ticketDetail(selected ?? $0) }
         .sheet(isPresented: $showsFilters) {
             HistoryFilterSheet(lottery: model.lottery, status: model.status, sort: model.sort) { lottery, status, sort in
                 model.lottery = lottery
@@ -176,6 +176,16 @@ struct HistoryView: View {
                     Text("购买 \(LotteryFormatters.displayDateTime(ticket.purchasedAt))")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
+                }
+                if !ticket.drawRedNumbers.isEmpty {
+                    OfficialVerificationView(
+                        status: ticket.verificationStatus, official: ticket.official, ticket: ticket.officialTicket,
+                        settlement: ticket.settlement, drawId: ticket.drawId, ticketId: ticket.id,
+                        lotteryCode: ticket.lotteryCode, issue: ticket.issue
+                    ) { result in
+                        if selected?.id == ticket.id, let updated = result.ticket { selected = updated }
+                    }
+                    .disabled(model.isMutating)
                 }
                 Section("购买号码") {
                     ForEach(ticket.entries) { entry in
@@ -343,6 +353,9 @@ private struct TicketRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             header
+            if !ticket.drawRedNumbers.isEmpty {
+                VerificationLabel(status: ticket.verificationStatus, ticket: ticket.officialTicket, settlement: ticket.settlement)
+            }
             LotteryDateStrip(
                 createdAt: ticket.createdAt,
                 drawDate: ticket.drawDate ?? ticket.manualDrawDate

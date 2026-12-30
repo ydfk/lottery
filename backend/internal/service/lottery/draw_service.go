@@ -27,10 +27,11 @@ type jisuResponse struct {
 }
 
 type SyncResult struct {
-	LotteryCode    string `json:"lotteryCode"`
-	Issue          string `json:"issue,omitempty"`
-	RequestedCount int    `json:"requestedCount"`
-	SyncedCount    int    `json:"syncedCount"`
+	Draw           *DrawHistoryItem `json:"draw,omitempty"`
+	LotteryCode    string           `json:"lotteryCode"`
+	Issue          string           `json:"issue,omitempty"`
+	RequestedCount int              `json:"requestedCount"`
+	SyncedCount    int              `json:"syncedCount"`
 }
 
 type SyncOptions struct {
@@ -87,6 +88,7 @@ func SyncLatestDraw(ctx context.Context, code string, issue string) (*SyncResult
 	}
 
 	result := &SyncResult{
+		Draw:           syncedDrawItem(code, savedIssue),
 		LotteryCode:    code,
 		Issue:          savedIssue,
 		RequestedCount: 1,
@@ -151,6 +153,7 @@ func SyncDrawIssue(ctx context.Context, code string, issue string) (*SyncResult,
 	}
 
 	result := &SyncResult{
+		Draw:           syncedDrawItem(code, savedIssue),
 		LotteryCode:    code,
 		Issue:          savedIssue,
 		RequestedCount: 1,
@@ -407,20 +410,38 @@ func saveDrawItem(lotteryType model.LotteryType, item map[string]any, options sa
 	draw.Source = "jisuapi"
 	draw.RawPayload = mustJSON(item)
 
-	if isCreate {
-		if err := db.DB.Create(&draw).Error; err != nil {
-			return false, "", err
+	err = db.DB.Transaction(func(tx *gorm.DB) error {
+		// 同一事务内刷新主数据、奖级和历史核对结论，避免读到半次同步。
+		draw.VerificationAttempt = nil
+		if isCreate {
+			if err := tx.Create(&draw).Error; err != nil {
+				return err
+			}
+		} else {
+			if err := tx.Where("draw_result_id = ?", draw.Id).Delete(&model.DrawPrize{}).Error; err != nil {
+				return err
+			}
 		}
-	} else {
-		if err := db.DB.Save(&draw).Error; err != nil {
-			return false, "", err
+		records := buildDrawPrizes(draw.Id, item)
+		if !isCreate {
+			if draw.Official != nil {
+				draw.PrizeDetails = records
+				draw.VerificationStatus = compareOfficial(draw, draw.Official)
+			} else {
+				draw.VerificationStatus = ""
+			}
+			if err := tx.Omit("PrizeDetails").Save(&draw).Error; err != nil {
+				return err
+			}
 		}
-	}
-
-	if err := saveDrawPrizes(draw.Id, item); err != nil {
+		if len(records) == 0 {
+			return nil
+		}
+		return tx.Create(&records).Error
+	})
+	if err != nil {
 		return false, "", err
 	}
-
 	return true, issue, nil
 }
 
@@ -442,11 +463,7 @@ func parseDrawNumbers(lotteryType model.LotteryType, item map[string]any) (strin
 	return formatNumbers(redNumbers), formatNumbers(blueNumbers)
 }
 
-func saveDrawPrizes(drawID uuid.UUID, item map[string]any) error {
-	if err := db.DB.Where("draw_result_id = ?", drawID).Delete(&model.DrawPrize{}).Error; err != nil {
-		return err
-	}
-
+func buildDrawPrizes(drawID uuid.UUID, item map[string]any) []model.DrawPrize {
 	prizeItems := normalizePrizeItems(item["prize"])
 	if len(prizeItems) == 0 {
 		prizeItems = normalizePrizeItems(item)
@@ -466,10 +483,7 @@ func saveDrawPrizes(drawID uuid.UUID, item map[string]any) error {
 		})
 	}
 
-	if len(records) == 0 {
-		return nil
-	}
-	return db.DB.Create(&records).Error
+	return records
 }
 
 func normalizePrizeItems(raw any) []map[string]any {

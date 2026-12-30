@@ -9,6 +9,7 @@ import {
 } from "react";
 import { format } from "date-fns";
 import { ArrowDownWideNarrow, ChevronDown, Pencil, SlidersHorizontal } from "lucide-react";
+import { VerificationBadge } from "@/components/lottery/official-verification";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -30,7 +31,7 @@ import {
   getLotteryDisplayName,
   lotteryDisplayOptions,
 } from "@/lib/lottery-display";
-import type { Ticket, TicketHistoryFilters, TicketImportResult } from "@/types/lottery";
+import type { SettleDraw, Ticket, TicketHistoryFilters, TicketImportResult } from "@/types/lottery";
 
 const statusLabelMap: Record<string, string> = {
   pending: "待开奖",
@@ -45,6 +46,7 @@ const statusClassMap: Record<string, string> = {
 };
 
 interface HistoryPanelProps {
+  onSettle: SettleDraw;
   displayMode: LotteryDisplayMode;
   tickets: Ticket[];
   filters: TicketHistoryFilters;
@@ -134,6 +136,7 @@ function HistoryTable(props: {
                   >
                     {statusLabelMap[ticket.status] || ticket.status}
                   </span>
+                  {ticket.drawRedNumbers && <div className="mt-1"><VerificationBadge result={ticket} /></div>}
                 </TableCell>
                 <TableCell className="min-w-[220px]">
                   {ticket.drawRedNumbers && ticket.drawBlueNumbers ? (
@@ -452,6 +455,7 @@ export function HistoryPanel(props: HistoryPanelProps) {
                             {statusLabelMap[ticket.status] || ticket.status}
                           </span>
                         </div>
+                        {ticket.drawRedNumbers && <div className="mt-2"><VerificationBadge result={ticket} /></div>}
                         <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
                           <p className="text-lg font-semibold text-slate-900">
                             第 {formatLotteryIssue(ticket.lotteryCode, ticket.issue)} 期
@@ -590,7 +594,7 @@ export function HistoryPanel(props: HistoryPanelProps) {
         }
         onOpenChange={(open) => onSelectTicket(open ? selectedTicket : null)}
       >
-        {selectedTicket ? <TicketCard ticket={selectedTicket} /> : null}
+        {selectedTicket ? <TicketCard ticket={selectedTicket} onSettle={props.onSettle} /> : null}
       </DetailSheet>
     </div>
   );

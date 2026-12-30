@@ -1,8 +1,11 @@
 import { apiDelete, apiGet, apiPost, apiPut } from "../client";
 import type {
   DashboardData,
+  DrawResult,
   DrawResultFilters,
   DrawResultPage,
+  SettlementRequest,
+  SettlementResult,
   ParsedEntry,
   Recommendation,
   RecommendationFilters,
@@ -33,10 +36,21 @@ export function getDrawResults(page: number, pageSize: number, filters: DrawResu
   if (filters.issue) {
     query.set("issue", filters.issue);
   }
+  if (filters.verificationStatus) {
+    query.set("verificationStatus", filters.verificationStatus);
+  }
   if (filters.drawDate) {
     query.set("drawDate", filters.drawDate);
   }
   return apiGet<DrawResultPage>(`/api/lotteries/draws/history?${query.toString()}`);
+}
+
+export function settleDraw(id: string, request: SettlementRequest) {
+  return apiPost<SettlementResult, SettlementRequest>(`/api/lotteries/draws/${id}/settlement`, request);
+}
+
+export function verifyDraw(id: string) {
+  return apiPost<DrawResult>(`/api/lotteries/draws/${id}/verify`);
 }
 
 export function getTickets() {
@@ -126,7 +140,7 @@ export function syncDraws() {
 
 export function syncDrawIssue(lotteryCode: string, issue: string) {
   return apiPost<
-    { lotteryCode: string; issue?: string; requestedCount: number; syncedCount: number },
+    { lotteryCode: string; issue?: string; requestedCount: number; syncedCount: number; draw?: DrawResult },
     { issue: string }
   >(`/api/lotteries/${lotteryCode}/draws/sync`, { issue });
 }

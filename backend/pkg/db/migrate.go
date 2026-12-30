@@ -17,6 +17,7 @@ func autoMigrate() error {
 		&userModel.PasskeyCeremony{},
 		&lotteryModel.LotteryType{},
 		&lotteryModel.DrawResult{},
+		&lotteryModel.IssueSettlement{},
 		&lotteryModel.DrawPrize{},
 		&lotteryModel.TicketUpload{},
 		&lotteryModel.Ticket{},

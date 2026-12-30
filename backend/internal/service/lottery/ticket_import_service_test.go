@@ -346,6 +346,7 @@ func setupImportTicketTestDB(t *testing.T) {
 		&model.Recommendation{},
 		&model.RecommendationEntry{},
 		&model.DrawResult{},
+		&model.IssueSettlement{},
 		&model.DrawPrize{},
 	); err != nil {
 		t.Fatalf("auto migrate: %v", err)

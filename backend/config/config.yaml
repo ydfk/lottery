@@ -170,6 +170,11 @@ lotteries:
       # 每次手动补历史时默认同步多少期。
       historySize: 20
 
+    # 按服务时区 22:30 核对当期，次日 03:30 和 08:30 仅补查尚未完成核对的记录。
+    officialVerification:
+      enabled: true
+      cron: "0 30 3,8,22 * * *"
+
   - code: "dlt"
     # 彩种名称。
     name: "体彩大乐透"
@@ -233,3 +238,8 @@ lotteries:
       cron: "0 0 22 * * *"
       # 每次手动补历史时默认同步多少期。
       historySize: 20
+
+    # 按服务时区 22:30 核对当期，次日 03:30 和 08:30 仅补查尚未完成核对的记录。
+    officialVerification:
+      enabled: true
+      cron: "0 30 3,8,22 * * *"

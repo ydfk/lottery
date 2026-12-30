@@ -146,6 +146,47 @@ struct APIClientTests {
         #expect(result.items.isEmpty)
     }
 
+    @Test("采用官方结果提交核对时间，恢复时不传奖金和号码")
+    func settlementContract() async throws {
+        let api = makeClient()
+        let checkedAt = "2026-08-02T18:00:00.123456789Z"
+        for source in ["official", "jisuapi"] {
+            MockURLProtocol.handler = { request in
+                #expect(request.httpMethod == "POST")
+                #expect(request.url?.path == "/api/lotteries/draws/one/settlement")
+                let body = try #require(Self.bodyData(from: request))
+                let payload = try JSONSerialization.jsonObject(with: body) as? [String: String]
+                #expect(payload?["source"] == source)
+                #expect(payload?["checkedAt"] == (source == "official" ? checkedAt : nil))
+                #expect(payload?["ticketId"] == "ticket")
+                #expect(payload?.count == (source == "official" ? 3 : 2))
+                let settlement = source == "official"
+                    ? #"{"checkedAt":"2026-08-02T18:00:00.123456789Z","redNumbers":"07,09,10,16,22,27","blueNumbers":"11","changed":false}"#
+                    : "null"
+                let json = #"{"flag":true,"code":200,"data":{"draw":{"id":"one","createdAt":"","updatedAt":"","lotteryCode":"ssq","issue":"2026060","drawDate":"","redNumbers":"01,02,03,04,05,06","blueNumbers":"07","saleAmount":0,"prizePoolAmount":0,"source":"jisuapi","rawPayload":"","prizeDetails":[],"settlement":\#(settlement)},"ticketCount":2,"recommendationCount":1}}"#
+                return Self.response(for: request, json: json)
+            }
+            let payload = SettlementPayload(source: source, checkedAt: source == "official" ? checkedAt : nil, ticketId: "ticket")
+            let result = try await api.settleDraw(id: "one", payload: payload)
+            #expect(result.ticketCount == 2)
+            #expect(result.draw.settlement?.checkedAt == (source == "official" ? checkedAt : nil))
+        }
+    }
+
+    @Test("官方核对返回差异和公告快照")
+    func verifyDrawContract() async throws {
+        let api = makeClient()
+        MockURLProtocol.handler = { request in
+            #expect(request.httpMethod == "POST")
+            #expect(request.url?.path == "/api/lotteries/draws/one/verify")
+            let json = #"{"flag":true,"code":200,"data":{"id":"one","createdAt":"","updatedAt":"","lotteryCode":"ssq","issue":"2026060","drawDate":"","redNumbers":"01,02,03,04,05,06","blueNumbers":"07","saleAmount":0,"prizePoolAmount":0,"source":"jisuapi","rawPayload":"","prizeDetails":[],"verificationStatus":"mismatch","official":{"source":"中国福彩网","redNumbers":"07,09,10,16,22,27","blueNumbers":"11","checkedAt":"","prizes":{},"differences":["开奖号码不同"],"refreshFailed":false}}}"#
+            return Self.response(for: request, json: json)
+        }
+        let result = try await api.verifyDraw(id: "one")
+        #expect(result.verificationStatus == .mismatch)
+        #expect(result.official?.blueNumbers == "11")
+    }
+
     @Test("开奖查询传递完整筛选条件")
     func drawQueryContract() async throws {
         let api = makeClient()
@@ -161,12 +202,14 @@ struct APIClientTests {
             #expect(query.contains(URLQueryItem(name: "pageSize", value: "50")))
             #expect(query.contains(URLQueryItem(name: "lotteryCode", value: "dlt")))
             #expect(query.contains(URLQueryItem(name: "issue", value: "26088")))
+            #expect(query.contains(URLQueryItem(name: "verificationStatus", value: "mismatch")))
             #expect(query.contains(URLQueryItem(name: "drawDate", value: "2026-07-22")))
             #expect(query.contains(URLQueryItem(name: "sort", value: "oldest")))
             let json = #"{"flag":true,"code":200,"data":{"items":[],"page":2,"pageSize":50,"total":0,"hasMore":false}}"#
             return Self.response(for: request, json: json)
         }
         let result = try await api.draws(DrawQuery(
+            verificationStatus: .mismatch,
             page: 2,
             pageSize: 50,
             lotteryCode: "dlt",

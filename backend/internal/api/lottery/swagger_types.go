@@ -89,6 +89,20 @@ type BatchSyncResultResponse struct {
 	Time string                         `json:"time" example:"2026-03-16T10:00:00Z"`
 }
 
+type SettlementResponse struct {
+	Flag bool                            `json:"flag"`
+	Code int                             `json:"code"`
+	Data lotteryService.SettlementResult `json:"data"`
+	Time string                          `json:"time"`
+}
+
+type VerifiedDrawResponse struct {
+	Flag bool                           `json:"flag"`
+	Code int                            `json:"code"`
+	Data lotteryService.DrawHistoryItem `json:"data"`
+	Time string                         `json:"time"`
+}
+
 type DrawPageResponse struct {
 	Flag bool                          `json:"flag" example:"true"`
 	Code int                           `json:"code" example:"200"`

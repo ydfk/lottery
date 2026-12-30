@@ -107,6 +107,13 @@ type LotteryConfig struct {
 	DrawSchedule    LotteryDrawScheduleConfig   `mapstructure:"drawSchedule"`
 	Recommendation  LotteryRecommendationConfig `mapstructure:"recommendation"`
 	Sync            LotterySyncRuleConfig       `mapstructure:"sync"`
+
+	OfficialVerification *OfficialVerificationConfig `mapstructure:"officialVerification"`
+}
+
+type OfficialVerificationConfig struct {
+	Enabled bool   `mapstructure:"enabled"`
+	Cron    string `mapstructure:"cron"`
 }
 
 type LotteryDrawScheduleConfig struct {

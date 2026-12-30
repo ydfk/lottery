@@ -103,7 +103,7 @@ function AppLotteryShell<Key extends string = string>(props: AppLotteryShellProp
               key={item.key}
               type="button"
               className={cn(
-                "flex flex-1 items-center justify-center gap-2 rounded-[1.25rem] px-3 py-3 text-sm transition",
+                "flex flex-1 flex-col items-center justify-center gap-1 rounded-[1.25rem] px-1 py-2 text-xs transition sm:flex-row sm:gap-2 sm:px-3 sm:py-3 sm:text-sm",
                 active
                   ? "bg-slate-900 text-white shadow-sm"
                   : "text-slate-500 hover:bg-slate-100 hover:text-slate-900"

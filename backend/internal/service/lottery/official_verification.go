@@ -1,0 +1,192 @@
+package lottery
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"math"
+	"slices"
+	"strings"
+	"time"
+
+	model "go-fiber-starter/internal/model/lottery"
+	"go-fiber-starter/pkg/db"
+	"go-fiber-starter/pkg/logger"
+
+	"github.com/google/uuid"
+)
+
+const (
+	verificationMatched     = "matched"
+	verificationMismatch    = "mismatch"
+	verificationPartial     = "partial"
+	verificationUnavailable = "unavailable"
+)
+
+var prizeParentheses = strings.NewReplacer("（", "(", "）", ")")
+
+func officialPrizeName(name string) string {
+	switch name {
+	case "7":
+		return "七等奖"
+	case "8":
+		return "八等奖"
+	case "9":
+		return "九等奖"
+	}
+	return prizeParentheses.Replace(normalizePrizeName(name))
+}
+
+func compareOfficial(draw model.DrawResult, official *model.OfficialDraw) string {
+	official.Differences = []string{}
+	difference := func(message string) { official.Differences = append(official.Differences, message) }
+	var payload map[string]any
+	if json.Unmarshal([]byte(draw.RawPayload), &payload) == nil {
+		if issue := extractString(payload, "issueno", "issue"); issue != "" && normalizeIssueByCode(draw.LotteryCode, issue) != normalizeIssueByCode(draw.LotteryCode, draw.Issue) {
+			difference("接口原始期号与本期开奖期号不同")
+		}
+	}
+	if formatNumbers(parseCSVNumbers(draw.RedNumbers)) != official.RedNumbers || formatNumbers(parseCSVNumbers(draw.BlueNumbers)) != official.BlueNumbers {
+		difference("开奖号码不同")
+	}
+	levels := make(map[string]model.DrawPrize)
+	for _, prize := range draw.PrizeDetails {
+		name := officialPrizeName(strings.TrimSpace(prize.PrizeName))
+		levels[name] = prize
+	}
+	missing := []string{}
+	for name, prize := range official.Prizes {
+		local, ok := levels[name]
+		if !ok {
+			missing = append(missing, name)
+			continue
+		}
+		if local.WinnerCount != prize.WinnerCount || math.Round(local.SingleBonus*100) != math.Round(prize.SingleBonus*100) {
+			difference(fmt.Sprintf("%s · 接口 %d 注 / %.2f 元，官方 %d 注 / %.0f 元", name, local.WinnerCount, local.SingleBonus, prize.WinnerCount, prize.SingleBonus))
+		}
+	}
+	// 两边奖级集合不同时只能确认公共部分，不应显示全部一致。
+	var unverified []string
+	for name := range levels {
+		if _, ok := official.Prizes[name]; !ok {
+			if name == "" {
+				name = "未命名奖级"
+			}
+			unverified = append(unverified, name)
+		}
+	}
+	slices.Sort(official.Differences)
+	mismatch := len(official.Differences) > 0
+	if len(unverified) > 0 {
+		slices.Sort(unverified)
+		difference("官方常规奖级未覆盖：" + strings.Join(unverified, "、"))
+	}
+	if len(missing) > 0 {
+		slices.Sort(missing)
+		difference("接口缺少奖级：" + strings.Join(missing, "、"))
+	}
+	expected := 6
+	if draw.LotteryCode == "dlt" {
+		expected = 7
+		issue := normalizeIssueByCode("dlt", draw.Issue)
+		if issue < "2019019" {
+			difference("早期大乐透仅核对开奖号码和已公布奖级，未复算票据")
+			expected = 0
+		} else if issue < "2026014" {
+			expected = 9
+		}
+	}
+	for _, name := range []string{"一等奖", "二等奖", "三等奖", "四等奖", "五等奖", "六等奖", "七等奖", "八等奖", "九等奖"}[:expected] {
+		if _, ok := official.Prizes[name]; !ok {
+			difference("官方奖级明细不完整")
+			break
+		}
+	}
+	if mismatch {
+		return verificationMismatch
+	}
+	if len(official.Differences) > 0 {
+		return verificationPartial
+	}
+	return verificationMatched
+}
+
+func VerifyDraw(ctx context.Context, id uuid.UUID) (*DrawHistoryItem, error) {
+	var draw model.DrawResult
+	if err := db.DB.Preload("PrizeDetails").First(&draw, "id = ?", id).Error; err != nil {
+		return nil, err
+	}
+	if err := verifyOfficial(ctx, &draw); err != nil {
+		return nil, err
+	}
+	item := buildDrawHistoryItem(draw)
+	return &item, nil
+}
+
+func verifyOfficial(ctx context.Context, draw *model.DrawResult) error {
+	attempted := time.Now()
+	official, err := fetchOfficialDraw(ctx, draw.LotteryCode, draw.Issue)
+	if err == nil {
+		draw.Official = official
+		draw.VerificationStatus = compareOfficial(*draw, official)
+	} else {
+		// 短时不可用不能清除已有的差异，保留上次快照及核对时间。
+		if draw.Official != nil {
+			draw.Official.RefreshFailed = true
+		} else {
+			draw.VerificationStatus = verificationUnavailable
+		}
+		logger.Warn("官方核对失败 %s %s: %v", draw.LotteryCode, draw.Issue, err)
+	}
+	draw.VerificationAttempt = &attempted
+	// 网络请求期间主数据可能重新同步，过期结果不得写回。
+	result := db.DB.Model(draw).Where("updated_at = ? AND (verification_attempt IS NULL OR verification_attempt < ?)", draw.UpdatedAt, attempted).
+		Select("Official", "VerificationStatus", "VerificationAttempt").UpdateColumns(draw)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return fmt.Errorf("开奖记录已更新，请重新核对")
+	}
+	return nil
+}
+
+func syncedDrawItem(code, issue string) *DrawHistoryItem {
+	if issue == "" || (code != "ssq" && code != "dlt") {
+		return nil
+	}
+	draw, err := findSettlementDraw(code, issue)
+	if err != nil {
+		logger.Warn("读取同步后的开奖记录失败 %s %s: %v", code, issue, err)
+		return nil
+	}
+	item := buildDrawHistoryItem(*draw)
+	return &item
+}
+
+func verifyScheduledDraw(ctx context.Context, code string, now time.Time) error {
+	definition, err := GetDefinition(code)
+	if err != nil {
+		return err
+	}
+	schedule, err := parseDrawSchedule(definition)
+	if err != nil {
+		return err
+	}
+	// 用开奖时间划分核对日期，自定义补偿时点也只查前一天，不回扫旧期。
+	start := normalizeDateOnly(now)
+	if now.Before(schedule.atDate(now)) {
+		start = start.AddDate(0, 0, -1)
+	}
+
+	// 极速补偿会清空上次请求时间，但若已有明确结论，应保留结论并跳过官网请求。
+	var draws []model.DrawResult
+	err = db.DB.Preload("PrizeDetails").Where("lottery_code = ?", code).
+		Where("draw_date >= ? AND draw_date < ?", start, start.AddDate(0, 0, 1)).
+		Where("verification_status IS NULL OR verification_status IN ?", []string{"", verificationPartial, verificationUnavailable}).
+		Order("draw_date DESC, issue DESC").Limit(1).Find(&draws).Error
+	if err != nil || len(draws) == 0 {
+		return err
+	}
+	return verifyOfficial(ctx, &draws[0])
+}

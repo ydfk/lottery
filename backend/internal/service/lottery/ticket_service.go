@@ -11,6 +11,7 @@ import (
 	"go-fiber-starter/pkg/db"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type ScanTicketInput struct {
@@ -24,6 +25,11 @@ type ScanTicketInput struct {
 }
 
 type TicketDetail struct {
+	DrawID             string              `json:"drawId,omitempty"`
+	Settlement         *SettlementInfo     `json:"settlement,omitempty"`
+	VerificationStatus string              `json:"verificationStatus,omitempty"`
+	Official           *model.OfficialDraw `json:"official,omitempty"`
+	OfficialTicket     *OfficialTicket     `json:"officialTicket,omitempty"`
 	model.Ticket
 	ImageURL        string                      `json:"imageUrl"`
 	DrawDate        *time.Time                  `json:"drawDate"`
@@ -201,22 +207,50 @@ func EvaluateTicket(ticketID string) error {
 		return err
 	}
 
-	prizeMap := make(map[string]float64, len(draw.PrizeDetails))
-	for _, prize := range draw.PrizeDetails {
-		prizeMap[normalizePrizeName(prize.PrizeName)] = prize.SingleBonus
-	}
+	return db.DB.Transaction(func(tx *gorm.DB) error {
+		current, err := lockedDraw(tx, draw.Id)
+		if err != nil {
+			return err
+		}
+		// 等待本期结算锁期间票据可能已编辑，重新读取最新号码和所属期号。
+		var latest model.Ticket
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Preload("Entries").First(&latest, "id = ?", ticket.Id).Error; err != nil {
+			return err
+		}
+		if latest.LotteryCode != current.LotteryCode || normalizeIssueByCode(latest.LotteryCode, latest.Issue) != normalizeIssueByCode(current.LotteryCode, current.Issue) {
+			return fmt.Errorf("票据期号已更新，请重新判奖")
+		}
+		selected, err := selectedOfficial(tx, latest.UserID, current.LotteryCode, current.Issue)
+		if err != nil {
+			return err
+		}
+		err = settleTicket(tx, latest, newSettlementJudge(current, selected))
+		if errors.Is(err, errMissingBonus) {
+			// 后续补录的票据可能命中当时还没有公布金额的奖级，保留待开奖状态。
+			return resetTicketPendingWithDB(tx, ticket.Id.String())
+		}
+		return err
+	})
+}
 
+func settleTicket(tx *gorm.DB, ticket model.Ticket, judge settlementJudge) error {
+	if len(ticket.Entries) == 0 {
+		return nil
+	}
 	totalPrize := 0.0
 	hasWinning := false
 	for _, entry := range ticket.Entries {
-		result := JudgeNumbers(ticket.LotteryCode, entry.RedNumbers, entry.BlueNumbers, entry.IsAdditional, *draw, prizeMap)
+		result, err := judge(entry.RedNumbers, entry.BlueNumbers, entry.IsAdditional)
+		if err != nil {
+			return err
+		}
 		entry.IsWinning = result.IsWinning
 		entry.PrizeName = result.PrizeName
 		entry.PrizeAmount = result.PrizeAmount * float64(max(1, entry.Multiple))
 		entry.MatchSummary = result.MatchSummary
 		totalPrize += entry.PrizeAmount
 		hasWinning = hasWinning || result.IsWinning
-		if err := db.DB.Save(&entry).Error; err != nil {
+		if err := tx.Model(&entry).Select("IsWinning", "PrizeName", "PrizeAmount", "MatchSummary").Updates(&entry).Error; err != nil {
 			return err
 		}
 	}
@@ -229,7 +263,7 @@ func EvaluateTicket(ticketID string) error {
 	} else {
 		ticket.Status = TicketStatusNotWon
 	}
-	return db.DB.Omit("Entries").Save(&ticket).Error
+	return tx.Model(&ticket).Select("CheckedAt", "PrizeAmount", "Status").Updates(&ticket).Error
 }
 
 func RecheckTicket(ctx context.Context, ticketID string, code string, userID string) (*TicketDetail, error) {
@@ -266,11 +300,27 @@ func RecheckTicket(ctx context.Context, ticketID string, code string, userID str
 }
 
 func GetTicketDetail(ticketID string, userID string) (*TicketDetail, error) {
+	return getTicketDetailWithDB(db.DB, ticketID, userID)
+}
+
+func getTicketDetailWithDB(tx *gorm.DB, ticketID, userID string) (*TicketDetail, error) {
 	ticket := model.Ticket{}
-	if err := currentUserScope(db.DB.Preload("Entries"), userID).First(&ticket, "id = ?", ticketID).Error; err != nil {
+	if err := currentUserScope(tx.Preload("Entries"), userID).First(&ticket, "id = ?", ticketID).Error; err != nil {
 		return nil, err
 	}
-	return buildTicketDetail(ticket), nil
+	return buildTicketDetail(tx, ticket)
+}
+
+func buildTicketDetails(tickets []model.Ticket) ([]TicketDetail, error) {
+	result := make([]TicketDetail, 0, len(tickets))
+	for _, ticket := range tickets {
+		detail, err := buildTicketDetail(db.DB, ticket)
+		if err != nil {
+			return nil, err
+		}
+		result = append(result, *detail)
+	}
+	return result, nil
 }
 
 func ListTickets(code string, limit int, userID string) ([]TicketDetail, error) {
@@ -283,11 +333,7 @@ func ListTickets(code string, limit int, userID string) ([]TicketDetail, error) 
 		return nil, err
 	}
 
-	result := make([]TicketDetail, 0, len(tickets))
-	for _, ticket := range tickets {
-		result = append(result, *buildTicketDetail(ticket))
-	}
-	return result, nil
+	return buildTicketDetails(tickets)
 }
 
 func ListAllTickets(limit int, userID string) ([]TicketDetail, error) {
@@ -300,11 +346,7 @@ func ListAllTickets(limit int, userID string) ([]TicketDetail, error) {
 		return nil, err
 	}
 
-	result := make([]TicketDetail, 0, len(tickets))
-	for _, ticket := range tickets {
-		result = append(result, *buildTicketDetail(ticket))
-	}
-	return result, nil
+	return buildTicketDetails(tickets)
 }
 
 func QueryAllTickets(options TicketQueryOptions) (*TicketPageResult, error) {
@@ -339,9 +381,9 @@ func QueryAllTickets(options TicketQueryOptions) (*TicketPageResult, error) {
 		return nil, err
 	}
 
-	items := make([]TicketDetail, 0, len(tickets))
-	for _, ticket := range tickets {
-		items = append(items, *buildTicketDetail(ticket))
+	items, err := buildTicketDetails(tickets)
+	if err != nil {
+		return nil, err
 	}
 
 	return &TicketPageResult{
@@ -380,35 +422,52 @@ func applyTicketSort(sort string) func(*gorm.DB) *gorm.DB {
 	}
 }
 
-func buildTicketDetail(ticket model.Ticket) *TicketDetail {
+func buildTicketDetail(tx *gorm.DB, ticket model.Ticket) (*TicketDetail, error) {
 	detail := &TicketDetail{
 		Ticket:   ticket,
 		ImageURL: buildPublicImageURL(ticket.ImagePath),
 	}
 
-	if draw, err := findTicketDisplayDraw(ticket.LotteryCode, ticket.Issue); err == nil {
+	if draw, err := findTicketDisplayDraw(tx, ticket.LotteryCode, ticket.Issue); err == nil {
 		drawDate := draw.DrawDate
 		if ticket.ManualDrawDate != nil && !ticket.ManualDrawDate.IsZero() {
 			drawDate = *ticket.ManualDrawDate
 		}
 		detail.DrawDate = &drawDate
+		detail.DrawID = draw.Id.String()
 		detail.DrawRedNumbers = draw.RedNumbers
 		detail.DrawBlueNumbers = draw.BlueNumbers
+		detail.VerificationStatus = draw.VerificationStatus
+		detail.Official = draw.Official
+		detail.OfficialTicket = compareTicket(ticket, draw.Official)
+		selected, err := selectedOfficial(tx, ticket.UserID, ticket.LotteryCode, ticket.Issue)
+		if err != nil {
+			return nil, err
+		}
+		if selected != nil {
+			detail.Settlement = settlementInfo(selected, draw.Official)
+			detail.DrawRedNumbers = selected.RedNumbers
+			detail.DrawBlueNumbers = selected.BlueNumbers
+		}
+	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, err
 	} else if ticket.ManualDrawDate != nil {
 		detail.DrawDate = ticket.ManualDrawDate
 	}
 	if ticket.RecommendationID != nil {
 		recommendation := model.Recommendation{}
-		query := db.DB.Preload("Entries").Where("id = ?", *ticket.RecommendationID)
+		query := tx.Preload("Entries").Where("id = ?", *ticket.RecommendationID)
 		if ticket.UserID != nil {
 			query = query.Where("user_id = ?", *ticket.UserID)
 		}
 		if err := query.First(&recommendation).Error; err == nil {
 			detail.Recommendation = buildTicketRecommendationDetail(recommendation)
+		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, err
 		}
 	}
 
-	return detail
+	return detail, nil
 }
 
 func findSettlementDraw(code string, issue string) (*model.DrawResult, error) {
@@ -426,9 +485,9 @@ func findSettlementDraw(code string, issue string) (*model.DrawResult, error) {
 	return nil, gorm.ErrRecordNotFound
 }
 
-func findTicketDisplayDraw(code string, issue string) (*model.DrawResult, error) {
+func findTicketDisplayDraw(tx *gorm.DB, code string, issue string) (*model.DrawResult, error) {
 	draws := make([]model.DrawResult, 0)
-	if err := db.DB.Select("id", "issue", "draw_date", "red_numbers", "blue_numbers", "raw_payload").
+	if err := tx.Select("id", "issue", "draw_date", "red_numbers", "blue_numbers", "verification_status", "official").
 		Where("lottery_code = ? AND issue IN ?", code, issueAliases(code, issue)).
 		Order("created_at desc").
 		Order("issue desc").

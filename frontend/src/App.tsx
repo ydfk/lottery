@@ -36,8 +36,10 @@ import {
   recheckTicket,
   recognizeTicket,
   syncDrawIssue,
+  settleDraw,
   updateTicket,
   uploadTicketImage,
+  verifyDraw,
 } from "@/lib/api/methods/lottery";
 import { formatLotteryDrawDate } from "@/lib/lottery-display";
 import { calculateEntriesCost } from "@/lib/lottery-cost";
@@ -53,6 +55,7 @@ import type { AuthUser } from "@/types/auth";
 import type {
   DashboardData,
   DrawResult as DrawResultItem,
+  SettlementRequest,
   DrawResultFilters,
   Recommendation,
   RecommendationFilters,
@@ -232,8 +235,8 @@ export default function App() {
   const [notes, setNotes] = useState("");
   const [entryDrafts, setEntryDrafts] = useState<TicketEntryDraft[]>([createEmptyEntryDraft()]);
   const webNavigationTabs = tabs.filter((item) => item.key !== "records");
-  const appNavigationTabs = tabs.filter((item) => item.key !== "draws" && item.key !== "ai-logs");
-  const webOnlyTab = activeTab === "draws" || activeTab === "ai-logs";
+  const appNavigationTabs = tabs.filter((item) => item.key !== "ai-logs");
+  const webOnlyTab = activeTab === "ai-logs";
   const navigationTabs = displayMode === "web" ? webNavigationTabs : appNavigationTabs;
   const navigationActiveTab =
     displayMode === "web" && activeTab === "records"
@@ -765,6 +768,7 @@ export default function App() {
         current.map((item) => (item.id === updatedTicket.id ? updatedTicket : item))
       );
       setSelectedHistoryTicket(updatedTicket);
+      void loadDrawResults(1, false, drawFilters);
       toast.success("重新判奖完成");
     } catch (error) {
       handleRequestError(error, "重新判奖失败");
@@ -842,6 +846,42 @@ export default function App() {
     }
   }
 
+  async function changeSettlement(id: string, request: SettlementRequest) {
+    setDrawCompletePendingId(id);
+    try {
+      const result = await settleDraw(id, request);
+      const updatedTicket = result.ticket;
+      if (updatedTicket) {
+        setSelectedHistoryTicket((current) => current?.id === updatedTicket.id ? updatedTicket : current);
+      }
+      await loadData(false);
+      toast.success(`已重算 ${result.ticketCount} 张票据、${result.recommendationCount} 条推荐，统计已更新`);
+      return result;
+    } catch (error) {
+      handleRequestError(error, "切换结算来源失败");
+    } finally {
+      setDrawCompletePendingId("");
+    }
+  }
+
+  async function handleVerifyDraw(draw: DrawResultItem) {
+    setDrawCompletePendingId(draw.id);
+    try {
+      const updated = await verifyDraw(draw.id);
+      if (drawFilters.verificationStatus && updated.verificationStatus !== drawFilters.verificationStatus) {
+        await loadDrawResults(1, false, drawFilters);
+      } else {
+        setDrawResults((items) => items.map((item) => item.id === draw.id ? updated : item));
+      }
+      void loadHistoryTickets(1, false, historyFilters);
+      return updated;
+    } catch (error) {
+      handleRequestError(error, "官方核对失败");
+    } finally {
+      setDrawCompletePendingId("");
+    }
+  }
+
   async function handleCompleteDrawInfo(draw: DrawResultItem) {
     setDrawCompletePendingId(draw.id);
     try {
@@ -851,9 +891,11 @@ export default function App() {
       }
       await Promise.all([
         loadDrawResults(1, false, drawFilters),
+        loadHistoryTickets(1, false, historyFilters),
         isTrendLotteryCode(draw.lotteryCode) ? reloadTrend(draw.lotteryCode) : Promise.resolve(),
       ]);
       toast.success("开奖信息已补全");
+      return result.draw;
     } catch (error) {
       handleRequestError(error, "补全开奖信息失败");
     } finally {
@@ -874,6 +916,7 @@ export default function App() {
       setDrawFilters(nextFilters);
       await Promise.all([
         loadDrawResults(1, false, nextFilters),
+        loadHistoryTickets(1, false, historyFilters),
         isTrendLotteryCode(lotteryCode) ? reloadTrend(lotteryCode) : Promise.resolve(),
       ]);
       if (result.syncedCount > 0) {
@@ -1106,7 +1149,9 @@ export default function App() {
           onLoadMore={handleLoadMoreDrawResults}
           onRetryTrend={(lotteryCode) => void reloadTrend(lotteryCode)}
           onSyncIssue={(lotteryCode, issue) => void handleSyncDrawIssue(lotteryCode, issue)}
-          onCompleteDraw={(draw) => void handleCompleteDrawInfo(draw)}
+          onSettle={changeSettlement}
+          onVerifyDraw={handleVerifyDraw}
+          onCompleteDraw={handleCompleteDrawInfo}
         />
       );
     }
@@ -1122,6 +1167,7 @@ export default function App() {
         page={historyPage}
         pageSize={HISTORY_PAGE_SIZE}
         total={historyTotal}
+        onSettle={changeSettlement}
         selectedTicket={selectedHistoryTicket}
         recheckPending={recheckPending}
         deletePending={deletePending}

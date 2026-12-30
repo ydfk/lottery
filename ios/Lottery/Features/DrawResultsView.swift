@@ -44,31 +44,31 @@ private final class DrawResultsModel {
             errorMessage = "请填写要同步的期号。"
             return false
         }
-        return await sync(code: syncLottery.rawValue, issue: syncIssue, id: "specified", using: api)
+        return await sync(code: syncLottery.rawValue, issue: syncIssue, id: "specified", using: api) != nil
     }
 
     func complete(_ draw: DrawResult, using api: APIClient?) async -> DrawResult? {
-        guard await sync(code: draw.lotteryCode, issue: draw.issue, id: draw.id, using: api) else {
+        guard let result = await sync(code: draw.lotteryCode, issue: draw.issue, id: draw.id, using: api) else {
             return nil
         }
-        return items.first { $0.id == draw.id }
+        await load(using: api, reset: true)
+        return result.draw ?? items.first { $0.id == draw.id }
     }
 
-    private func sync(code: String, issue: String, id: String, using api: APIClient?) async -> Bool {
-        guard let api, !syncingIDs.contains(id) else { return false }
+    private func sync(code: String, issue: String, id: String, using api: APIClient?) async -> SyncResult? {
+        guard let api, !syncingIDs.contains(id) else { return nil }
         syncingIDs.insert(id)
         defer { syncingIDs.remove(id) }
         do {
             let result = try await api.syncDraw(code: code, issue: issue)
             guard result.syncedCount > 0 else {
                 errorMessage = "第三方接口暂未返回这一期的完整开奖信息。"
-                return false
+                return nil
             }
-            await load(using: api, reset: true)
-            return true
+            return result
         } catch {
             errorMessage = error.localizedDescription
-            return false
+            return nil
         }
     }
 
@@ -111,8 +111,20 @@ struct DrawResultsView: View {
             Button("同步", systemImage: "arrow.triangle.2.circlepath") { showsSync = true }
         }
         .task { await model.load(using: session.api, reset: true) }
+        .onChange(of: session.ticketHistoryRevision) { _, _ in
+            Task { await model.load(using: session.api, reset: true) }
+        }
         .sheet(item: $selectedDraw) { draw in
-            DrawDetailView(draw: draw) { current in
+            DrawDetailView(draw: draw, onVerify: {
+                guard let api = session.api else { throw APIError.invalidResponse }
+                let updated = try await api.verifyDraw(id: draw.id)
+                if let status = model.query.verificationStatus, status != updated.verificationStatus {
+                    await model.load(using: api, reset: true)
+                } else if let index = model.items.firstIndex(where: { $0.id == updated.id }) {
+                    model.items[index] = updated
+                }
+                return updated
+            }) { current in
                 let updated = await model.complete(current, using: session.api)
                 if updated != nil { trendRefreshID = UUID() }
                 return updated
@@ -137,6 +149,7 @@ struct DrawResultsView: View {
                         }
                         if !model.query.issue.isEmpty { filterPill("第 \(model.query.issue) 期") }
                         if !model.query.drawDate.isEmpty { filterPill(model.query.drawDate) }
+                        if let status = model.query.verificationStatus { filterPill(status.title) }
                         if model.query.sort == "oldest" { filterPill("最早优先") }
                         Spacer(minLength: 0)
                     }
@@ -185,6 +198,7 @@ struct DrawResultsView: View {
         !model.query.lotteryCode.isEmpty
             || !model.query.issue.isEmpty
             || !model.query.drawDate.isEmpty
+            || model.query.verificationStatus != nil
             || model.query.sort == "oldest"
     }
 
@@ -209,6 +223,9 @@ struct DrawResultsView: View {
                     set: { model.syncIssue = $0 }
                 ))
                 .keyboardType(.numberPad)
+                Text("同步仅更新极速数据。官方核对按服务器计划执行，也可在开奖详情中手动核对。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
                 if let errorMessage = model.errorMessage { ErrorBanner(message: errorMessage) }
             }
             .navigationTitle("同步指定期开奖")
@@ -218,6 +235,8 @@ struct DrawResultsView: View {
                     Button(model.syncingIDs.contains("specified") ? "同步中" : "同步") {
                         Task {
                             if await model.syncSpecified(using: session.api) {
+                                model.query.verificationStatus = nil
+                                model.query.drawDate = ""
                                 model.query.lotteryCode = model.syncLottery.rawValue
                                 model.query.issue = model.syncIssue
                                 await model.load(using: session.api, reset: true)
@@ -247,6 +266,7 @@ private struct DrawRow: View {
                 Text(String(draw.drawDate.prefix(10))).font(.caption).foregroundStyle(.secondary)
             }
             NumberBalls(redNumbers: draw.redNumbers, blueNumbers: draw.blueNumbers, compact: true)
+            VerificationLabel(status: draw.verificationStatus, settlement: draw.settlement)
         }
         .padding(.vertical, 5)
     }
@@ -277,6 +297,12 @@ private struct DrawFilterSheet: View {
                 TextField("期号", text: $draft.issue).keyboardType(.numberPad)
                 Toggle("按开奖日期筛选", isOn: $usesDate)
                 if usesDate { DatePicker("开奖日期", selection: $date, displayedComponents: .date) }
+                Picker("官方核对", selection: $draft.verificationStatus) {
+                    Text("全部状态").tag(VerificationStatus?.none)
+                    ForEach(VerificationStatus.allCases, id: \.self) { status in
+                        Text(status.title).tag(Optional(status))
+                    }
+                }
                 Picker("排序", selection: $draft.sort) {
                     Text("最新优先").tag("latest")
                     Text("最早优先").tag("oldest")
@@ -304,10 +330,12 @@ private struct DrawDetailView: View {
     @State private var draw: DrawResult
     @State private var isCompleting = false
     @State private var errorMessage: String?
+    let onVerify: () async throws -> DrawResult
     let onComplete: (DrawResult) async -> DrawResult?
 
-    init(draw: DrawResult, onComplete: @escaping (DrawResult) async -> DrawResult?) {
+    init(draw: DrawResult, onVerify: @escaping () async throws -> DrawResult, onComplete: @escaping (DrawResult) async -> DrawResult?) {
         _draw = State(initialValue: draw)
+        self.onVerify = onVerify
         self.onComplete = onComplete
     }
 
@@ -315,10 +343,17 @@ private struct DrawDetailView: View {
         NavigationStack {
             List {
                 if let errorMessage { ErrorBanner(message: errorMessage).listRowBackground(Color.clear) }
-                Section("开奖号码") {
+                Section("接口开奖号码") {
                     NumberBalls(redNumbers: draw.redNumbers, blueNumbers: draw.blueNumbers)
                         .padding(.vertical, 8)
                 }
+                OfficialVerificationView(
+                    status: draw.verificationStatus, official: draw.official,
+                    settlement: draw.settlement, drawId: draw.id, lotteryCode: draw.lotteryCode, issue: draw.issue
+                ) { result in
+                    draw = result.draw
+                }
+                .disabled(isCompleting)
                 Section("开奖信息") {
                     LabeledContent("彩种", value: LotteryKind(rawValue: draw.lotteryCode)?.name ?? draw.lotteryCode)
                     LabeledContent("期号", value: draw.issue)
@@ -365,10 +400,22 @@ private struct DrawDetailView: View {
             .navigationTitle("开奖详情")
             .toolbar {
                 ToolbarItemGroup(placement: .bottomBar) {
-                    Button(isCompleting ? "补全中" : "补全", systemImage: "arrow.clockwise") {
+                    Button("官方核对", systemImage: "checkmark.seal") {
+                        Task {
+                            isCompleting = true
+                            errorMessage = nil
+                            defer { isCompleting = false }
+                            do { draw = try await onVerify() }
+                            catch { errorMessage = error.localizedDescription }
+                        }
+                    }
+                    .disabled(isCompleting)
+                    if isCompleting { ProgressView() }
+                    Button("补全", systemImage: "arrow.clockwise") {
                         Task {
                             isCompleting = true
                             defer { isCompleting = false }
+                            errorMessage = nil
                             if let updated = await onComplete(draw) { draw = updated }
                             else { errorMessage = "未能取得这一期的完整开奖信息。" }
                         }

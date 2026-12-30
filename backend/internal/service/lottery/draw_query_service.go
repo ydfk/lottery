@@ -13,21 +13,24 @@ import (
 )
 
 type DrawHistoryItem struct {
-	Id                uuid.UUID       `json:"id"`
-	CreatedAt         time.Time       `json:"createdAt"`
-	UpdatedAt         time.Time       `json:"updatedAt"`
-	LotteryCode       string          `json:"lotteryCode"`
-	Issue             string          `json:"issue"`
-	DrawDate          time.Time       `json:"drawDate"`
-	RedNumbers        string          `json:"redNumbers"`
-	BlueNumbers       string          `json:"blueNumbers"`
-	SaleAmount        float64         `json:"saleAmount"`
-	PrizePoolAmount   float64         `json:"prizePoolAmount"`
-	FirstPrizeAmount  float64         `json:"firstPrizeAmount"`
-	SecondPrizeAmount float64         `json:"secondPrizeAmount"`
-	Source            string          `json:"source"`
-	RawPayload        string          `json:"rawPayload"`
-	PrizeDetails      []DrawPrizeItem `json:"prizeDetails"`
+	Settlement         *SettlementInfo     `json:"settlement,omitempty"`
+	VerificationStatus string              `json:"verificationStatus,omitempty"`
+	Official           *model.OfficialDraw `json:"official,omitempty"`
+	Id                 uuid.UUID           `json:"id"`
+	CreatedAt          time.Time           `json:"createdAt"`
+	UpdatedAt          time.Time           `json:"updatedAt"`
+	LotteryCode        string              `json:"lotteryCode"`
+	Issue              string              `json:"issue"`
+	DrawDate           time.Time           `json:"drawDate"`
+	RedNumbers         string              `json:"redNumbers"`
+	BlueNumbers        string              `json:"blueNumbers"`
+	SaleAmount         float64             `json:"saleAmount"`
+	PrizePoolAmount    float64             `json:"prizePoolAmount"`
+	FirstPrizeAmount   float64             `json:"firstPrizeAmount"`
+	SecondPrizeAmount  float64             `json:"secondPrizeAmount"`
+	Source             string              `json:"source"`
+	RawPayload         string              `json:"rawPayload"`
+	PrizeDetails       []DrawPrizeItem     `json:"prizeDetails"`
 }
 
 type DrawPrizeItem struct {
@@ -39,12 +42,14 @@ type DrawPrizeItem struct {
 }
 
 type DrawQueryOptions struct {
-	Page        int
-	PageSize    int
-	LotteryCode string
-	Issue       string
-	DrawDate    string
-	Sort        string
+	UserID             string
+	VerificationStatus string
+	Page               int
+	PageSize           int
+	LotteryCode        string
+	Issue              string
+	DrawDate           string
+	Sort               string
 }
 
 type DrawPageResult struct {
@@ -88,6 +93,9 @@ func QueryDrawResults(options DrawQueryOptions) (*DrawPageResult, error) {
 		items = append(items, buildDrawHistoryItem(draw))
 	}
 
+	if err := attachSettlements(options.UserID, items); err != nil {
+		return nil, err
+	}
 	return &DrawPageResult{
 		Items:    items,
 		Page:     page,
@@ -98,6 +106,15 @@ func QueryDrawResults(options DrawQueryOptions) (*DrawPageResult, error) {
 }
 
 func applyDrawFilters(query *gorm.DB, options DrawQueryOptions) *gorm.DB {
+	switch options.VerificationStatus {
+	case "":
+	case "pending":
+		query = query.Where("verification_status IS NULL OR verification_status = ''")
+	case verificationMatched, verificationMismatch, verificationPartial, verificationUnavailable:
+		query = query.Where("verification_status = ?", options.VerificationStatus)
+	default:
+		query.AddError(fmt.Errorf("核对状态无效"))
+	}
 	if options.LotteryCode != "" {
 		query = query.Where("lottery_code = ?", options.LotteryCode)
 	}
@@ -145,19 +162,21 @@ func applyDrawSort(query *gorm.DB, sort string) *gorm.DB {
 
 func buildDrawHistoryItem(draw model.DrawResult) DrawHistoryItem {
 	item := DrawHistoryItem{
-		Id:              draw.Id,
-		CreatedAt:       draw.CreatedAt,
-		UpdatedAt:       draw.UpdatedAt,
-		LotteryCode:     draw.LotteryCode,
-		Issue:           draw.Issue,
-		DrawDate:        draw.DrawDate,
-		RedNumbers:      draw.RedNumbers,
-		BlueNumbers:     draw.BlueNumbers,
-		SaleAmount:      draw.SaleAmount,
-		PrizePoolAmount: draw.PrizePoolAmount,
-		Source:          draw.Source,
-		RawPayload:      draw.RawPayload,
-		PrizeDetails:    make([]DrawPrizeItem, 0, len(draw.PrizeDetails)),
+		VerificationStatus: draw.VerificationStatus,
+		Official:           draw.Official,
+		Id:                 draw.Id,
+		CreatedAt:          draw.CreatedAt,
+		UpdatedAt:          draw.UpdatedAt,
+		LotteryCode:        draw.LotteryCode,
+		Issue:              draw.Issue,
+		DrawDate:           draw.DrawDate,
+		RedNumbers:         draw.RedNumbers,
+		BlueNumbers:        draw.BlueNumbers,
+		SaleAmount:         draw.SaleAmount,
+		PrizePoolAmount:    draw.PrizePoolAmount,
+		Source:             draw.Source,
+		RawPayload:         draw.RawPayload,
+		PrizeDetails:       make([]DrawPrizeItem, 0, len(draw.PrizeDetails)),
 	}
 
 	for _, prize := range draw.PrizeDetails {

@@ -10,7 +10,49 @@ export interface LotteryType {
   visionModel: string;
 }
 
-export interface DrawResult {
+export type VerificationStatus = "matched" | "mismatch" | "pending" | "partial" | "unavailable";
+
+export interface SettlementRequest {
+  source: "official" | "jisuapi";
+  checkedAt?: string;
+  ticketId?: string;
+}
+
+export interface SettlementResult {
+  draw: DrawResult;
+  ticket?: Ticket;
+  ticketCount: number;
+  recommendationCount: number;
+}
+
+export type SettleDraw = (id: string, request: SettlementRequest) => Promise<SettlementResult | undefined>;
+
+export interface OfficialVerification {
+  settlement?: {
+    checkedAt: string;
+    redNumbers: string;
+    blueNumbers: string;
+    changed: boolean;
+  };
+  verificationStatus?: VerificationStatus;
+  official?: {
+    source: string;
+    checkedAt: string;
+    redNumbers: string;
+    blueNumbers: string;
+    prizes: Record<string, { winnerCount: number; singleBonus: number }>;
+    differences: string[];
+    refreshFailed: boolean;
+  };
+  officialTicket?: {
+    different: boolean;
+    isWinning: boolean;
+    prizeAmount?: number;
+    prizeNames: string[];
+  };
+}
+
+export interface DrawResult extends OfficialVerification {
   id: string;
   createdAt: string;
   updatedAt: string;
@@ -37,6 +79,7 @@ export interface DrawPrizeDetail {
 }
 
 export interface DrawResultFilters {
+  verificationStatus?: VerificationStatus;
   lotteryCode: string;
   issue: string;
   drawDate: string;
@@ -133,7 +176,8 @@ export interface TicketRecommendation {
   entries: TicketRecommendationEntry[];
 }
 
-export interface Ticket {
+export interface Ticket extends OfficialVerification {
+  drawId?: string;
   id: string;
   lotteryCode: string;
   recommendationId?: string;
