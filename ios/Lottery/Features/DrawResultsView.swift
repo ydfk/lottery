@@ -253,7 +253,7 @@ struct DrawResultsView: View {
     }
 }
 
-private struct DrawRow: View {
+struct DrawRow: View {
     let draw: DrawResult
 
     var body: some View {
@@ -265,10 +265,27 @@ private struct DrawRow: View {
                 Spacer()
                 Text(String(draw.drawDate.prefix(10))).font(.caption).foregroundStyle(.secondary)
             }
-            NumberBalls(redNumbers: draw.redNumbers, blueNumbers: draw.blueNumbers, compact: true)
-            VerificationLabel(status: draw.verificationStatus, settlement: draw.settlement)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) {
+                    balls
+                    Spacer(minLength: 0)
+                    verification
+                }
+                VStack(alignment: .leading, spacing: 5) {
+                    balls
+                    verification
+                }
+            }
         }
         .padding(.vertical, 5)
+    }
+
+    private var balls: some View {
+        NumberBalls(redNumbers: draw.redNumbers, blueNumbers: draw.blueNumbers, compact: true)
+    }
+
+    private var verification: some View {
+        VerificationLabel(status: draw.verificationStatus, settlement: draw.settlement, compact: true)
     }
 }
 
@@ -348,7 +365,7 @@ private struct DrawDetailView: View {
                         .padding(.vertical, 8)
                 }
                 OfficialVerificationView(
-                    status: draw.verificationStatus, official: draw.official,
+                    status: draw.verificationStatus, official: draw.official, verificationMessage: draw.verificationMessage,
                     settlement: draw.settlement, drawId: draw.id, lotteryCode: draw.lotteryCode, issue: draw.issue
                 ) { result in
                     draw = result.draw

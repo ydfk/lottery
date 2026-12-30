@@ -119,32 +119,31 @@ func findRecommendationSettlementDraw(code string, issue string, draw *model.Dra
 
 func resetRecommendationsPendingByIssueWithDB(tx *gorm.DB, code string, issue string) error {
 	recommendations := make([]model.Recommendation, 0)
-	if err := tx.Preload("Entries").Where("lottery_code = ? AND issue IN ?", code, issueAliases(code, issue)).Find(&recommendations).Error; err != nil {
+	if err := tx.Where("lottery_code = ? AND issue IN ?", code, issueAliases(code, issue)).Find(&recommendations).Error; err != nil {
 		return err
 	}
 
 	for _, recommendation := range recommendations {
-		for _, entry := range recommendation.Entries {
-			if err := tx.Model(&model.RecommendationEntry{}).
-				Where("id = ?", entry.Id).
-				Updates(map[string]any{
-					"is_winning":    false,
-					"prize_name":    "",
-					"prize_amount":  0,
-					"match_summary": "待开奖",
-				}).Error; err != nil {
-				return err
-			}
-		}
-
-		if err := tx.Model(&model.Recommendation{}).
-			Where("id = ?", recommendation.Id).
-			Updates(map[string]any{
-				"checked_at":   nil,
-				"prize_amount": 0,
-			}).Error; err != nil {
+		if err := resetRecommendationPending(tx, recommendation); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func resetRecommendationPending(tx *gorm.DB, recommendation model.Recommendation) error {
+	if err := tx.Model(&model.RecommendationEntry{}).
+		Where("recommendation_id = ?", recommendation.Id).
+		Updates(map[string]any{
+			"is_winning":    false,
+			"prize_name":    "",
+			"prize_amount":  0,
+			"match_summary": "待开奖",
+		}).Error; err != nil {
+		return err
+	}
+	return tx.Model(&recommendation).Updates(map[string]any{
+		"checked_at":   nil,
+		"prize_amount": 0,
+	}).Error
 }

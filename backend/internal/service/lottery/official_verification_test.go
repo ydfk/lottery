@@ -15,6 +15,22 @@ import (
 const welfareFixture = `{"state":0,"result":[{"name":"双色球","code":"2026060","red":"07,09,10,16,22,27","blue":"11","fyjCount":"11914320","fyjMoney":"5","prizegrades":[{"type":1,"typenum":"18","typemoney":"5502014"}]}]}`
 const sportsFixture = `{"success":true,"value":{"list":[{"lotteryGameNum":"85","lotteryDrawNum":"26060","lotteryDrawResult":"22 28 30 31 34 01 05","prizeLevelList":[{"prizeLevel":"一等奖","stakeCount":"37","stakeAmount":"2,645,502"},{"prizeLevel":"一等奖(追加)","stakeCount":"1","stakeAmount":"2,116,402"},{"prizeLevel":"三等奖派奖","awardType":1,"stakeAmount":"3,333","stakeCount":"723"}]}]}}`
 
+func parseWelfareDraw(body []byte, issue string) (*model.OfficialDraw, error) {
+	page, err := parseWelfarePage(body)
+	if err != nil {
+		return nil, err
+	}
+	return page.lookup(model.DrawResult{LotteryCode: "ssq", Issue: issue})
+}
+
+func parseSportsDraw(body []byte, issue string) (*model.OfficialDraw, error) {
+	page, err := parseSportsPage(body)
+	if err != nil {
+		return nil, err
+	}
+	return page.lookup(model.DrawResult{LotteryCode: "dlt", Issue: issue})
+}
+
 func TestOfficialDrawValidation(t *testing.T) {
 	for _, invalid := range []string{
 		strings.Replace(welfareFixture, "2026060", "2026061", 1),
@@ -108,6 +124,7 @@ func TestOfficialMigrationAndResync(t *testing.T) {
 	for _, statement := range []string{
 		"DROP INDEX idx_draw_results_verification_status",
 		"ALTER TABLE draw_results DROP COLUMN verification_status",
+		"ALTER TABLE draw_results DROP COLUMN verification_message",
 		"ALTER TABLE draw_results DROP COLUMN verification_attempt",
 		"ALTER TABLE draw_results DROP COLUMN official",
 	} {
@@ -186,7 +203,7 @@ func TestOfficialLive(t *testing.T) {
 		t.Skip("需要显式开启官方渠道联调")
 	}
 	for _, code := range []string{"ssq", "dlt"} {
-		draw, err := fetchOfficialDraw(context.Background(), code, "2026060")
+		draw, err := fetchOfficialDraw(context.Background(), model.DrawResult{LotteryCode: code, Issue: "2026060"})
 		if err != nil {
 			t.Errorf("%s: %v", code, err)
 			continue

@@ -237,3 +237,56 @@ test("官方结算需要确认，采用后可恢复接口结算", async () => {
     confirm.mockRestore();
   }
 });
+
+test("待核对列表可直接核对，并可按筛选条件批量核对未加载的记录", async () => {
+  const user = userEvent.setup();
+  const verify = vi.fn().mockResolvedValue(draw);
+  const refresh = vi.fn().mockResolvedValue(undefined);
+  const filters = { lotteryCode: "ssq", issue: "", drawDate: "", sort: "latest", verificationStatus: "pending" as const };
+  const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValue(true);
+  const response = (data: unknown) => new Response(JSON.stringify({ flag: true, data }));
+  const request = vi.fn().mockImplementation(async (url: string) => url.includes("verification-batches")
+    ? response([{ ids: [draw.id, "unloaded"] }])
+    : response({ matched: 1, mismatch: 1, skipped: 0, partial: 0, unavailable: 0 }));
+  vi.stubGlobal("fetch", request);
+  try {
+    render(
+      <DrawResultsPanel
+        displayMode="web"
+        items={[draw]}
+        numberTrends={emptyTrends}
+        filters={filters}
+        loading={false}
+        loadingMore={false}
+        hasMore={false}
+        total={2}
+        completePendingId=""
+        syncPending={false}
+        onFiltersChange={vi.fn()}
+        onLoadMore={vi.fn()}
+        onRetryTrend={vi.fn()}
+        onSyncIssue={vi.fn()}
+        onVerifyDraw={verify}
+        onBatchRefresh={refresh}
+        onCompleteDraw={vi.fn()}
+      />
+    );
+    await user.click(screen.getByRole("button", { name: "开奖列表" }));
+    await user.click(screen.getByRole("button", { name: "核对" }));
+    expect(verify).toHaveBeenCalledWith(draw);
+    expect(screen.queryByText("开奖详情")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "批量核对" }));
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining("全部 2 期"));
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(request.mock.calls[0][0]).toContain("lotteryCode=ssq");
+    expect(request.mock.calls[0][0]).toContain("verificationStatus=pending");
+    await user.click(screen.getByRole("button", { name: "批量核对" }));
+    expect(await screen.findByText(/已完成 2 \/ 2 期 · 一致 1 · 差异 1/)).toBeInTheDocument();
+    expect(request).toHaveBeenCalledTimes(3);
+    expect(request.mock.calls[2][1].body).toBe(JSON.stringify({ ids: [draw.id, "unloaded"] }));
+    expect(refresh).toHaveBeenCalledOnce();
+  } finally {
+    confirm.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});

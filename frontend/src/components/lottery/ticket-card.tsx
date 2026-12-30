@@ -27,7 +27,12 @@ const statusClassMap: Record<string, string> = {
   not_won: "border-rose-200 bg-rose-50 text-rose-700",
 };
 
-export function TicketCard({ ticket, onSettle }: { ticket: Ticket; onSettle?: SettleDraw }) {
+export function TicketCard({ ticket, onSettle, verificationAction, verifying }: {
+  ticket: Ticket;
+  onSettle?: SettleDraw;
+  verificationAction?: React.ReactNode;
+  verifying?: boolean;
+}) {
   return (
     <Card className="border-white/60 bg-white/85 shadow-[0_16px_40px_rgba(15,23,42,0.08)]">
       <CardHeader className="flex flex-row items-start justify-between gap-4 pb-2">
@@ -84,7 +89,7 @@ export function TicketCard({ ticket, onSettle }: { ticket: Ticket; onSettle?: Se
           </div>
         </div>
 
-        {ticket.drawRedNumbers && <VerificationDetails result={ticket} onSettle={onSettle} />}
+        {ticket.drawRedNumbers && <VerificationDetails result={ticket} onSettle={onSettle} action={verificationAction} disabled={verifying} />}
 
         {ticket.recommendation ? (
           <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">

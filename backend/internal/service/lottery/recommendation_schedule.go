@@ -204,7 +204,7 @@ func findLatestDraw(history []model.DrawResult) model.DrawResult {
 
 func nextScheduledDraw(now time.Time, schedule drawSchedule) (time.Time, error) {
 	current := now.In(schedule.location)
-	for offset := 0; offset <= 7; offset++ {
+	for offset := 0; offset <= 31; offset++ {
 		date := current.AddDate(0, 0, offset)
 		candidate := schedule.atDate(date)
 		if !schedule.matches(candidate) {
@@ -219,7 +219,7 @@ func nextScheduledDraw(now time.Time, schedule drawSchedule) (time.Time, error) 
 
 func latestScheduledDraw(now time.Time, schedule drawSchedule) (time.Time, error) {
 	current := now.In(schedule.location)
-	for offset := 0; offset <= 7; offset++ {
+	for offset := 0; offset <= 31; offset++ {
 		date := current.AddDate(0, 0, -offset)
 		candidate := schedule.atDate(date)
 		if !schedule.matches(candidate) {
@@ -234,7 +234,7 @@ func latestScheduledDraw(now time.Time, schedule drawSchedule) (time.Time, error
 
 func previousScheduledDraw(now time.Time, schedule drawSchedule) (time.Time, error) {
 	current := now.In(schedule.location)
-	for offset := 0; offset <= 7; offset++ {
+	for offset := 0; offset <= 31; offset++ {
 		date := current.AddDate(0, 0, -offset)
 		candidate := schedule.atDate(date)
 		if !schedule.matches(candidate) {
@@ -420,8 +420,9 @@ func countScheduleDrawsInYear(year int, schedule drawSchedule) int {
 }
 
 func (schedule drawSchedule) matches(value time.Time) bool {
-	_, exists := schedule.weekdays[value.In(schedule.location).Weekday()]
-	return exists
+	local := value.In(schedule.location)
+	_, exists := schedule.weekdays[local.Weekday()]
+	return exists && !marketClosed(local)
 }
 
 func (schedule drawSchedule) atDate(value time.Time) time.Time {

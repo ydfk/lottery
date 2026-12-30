@@ -1,8 +1,41 @@
 import Foundation
+import SwiftUI
 import Testing
 @testable import Lottery
 
 struct LotteryTests {
+    @MainActor
+    @Test("默认字号下历史与开奖核对状态不占用额外一行")
+    func inlineVerificationLayout() throws {
+        let ticketJSON = #"{"id":"one","lotteryCode":"ssq","recommendationId":"rec","issue":"2026150","source":"manual","recognizedText":"","status":"won","costAmount":2,"prizeAmount":5,"purchasedAt":"2026-12-29","notes":"","entries":[],"imageUrl":"","drawDate":"2026-12-29","drawRedNumbers":"","drawBlueNumbers":"","verificationStatus":"mismatch"}"#
+        var ticket = try JSONDecoder().decode(Ticket.self, from: Data(ticketJSON.utf8))
+        let drawJSON = #"{"id":"two","createdAt":"","updatedAt":"","lotteryCode":"dlt","issue":"2026149","drawDate":"2026-12-28","redNumbers":"01,15,18,23,33","blueNumbers":"06,07","saleAmount":0,"prizePoolAmount":0,"source":"jisuapi","rawPayload":"","prizeDetails":[],"verificationStatus":"matched"}"#
+        let draw = try JSONDecoder().decode(DrawResult.self, from: Data(drawJSON.utf8))
+
+        func render(_ width: CGFloat) throws -> UIImage {
+            let rows = VStack(spacing: 12) {
+                TicketRow(ticket: ticket)
+                Divider()
+                DrawRow(draw: draw)
+            }
+            .frame(width: width)
+            .dynamicTypeSize(.large)
+            .background(Color.white)
+            let renderer = ImageRenderer(content: rows)
+            renderer.scale = 2
+            return try #require(renderer.uiImage)
+        }
+
+        let original = try render(300)
+        let verified = ticketJSON.replacingOccurrences(of: #""drawRedNumbers":"""#, with: #""drawRedNumbers":"05,07,15,18,27,32""#)
+        ticket = try JSONDecoder().decode(Ticket.self, from: Data(verified.utf8))
+        #expect(!ticket.drawRedNumbers.isEmpty)
+        let compact = try render(300)
+        let wide = try render(380)
+        #expect(compact.size.height <= original.size.height + 2)
+        #expect(compact.size.height <= wide.size.height + 2)
+    }
+
     @Test("双色球选号规则与金额计算")
     func ticketValidationAndCost() {
         let valid = TicketEntryDraft(

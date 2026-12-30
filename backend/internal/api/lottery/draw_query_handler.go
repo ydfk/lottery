@@ -32,8 +32,17 @@ func ListDrawHistory(c *fiber.Ctx) error {
 		return err
 	}
 
-	data, err := lotteryService.QueryDrawResults(lotteryService.DrawQueryOptions{
-		UserID:             userID,
+	options := drawQueryOptions(c)
+	options.UserID = userID
+	data, err := lotteryService.QueryDrawResults(options)
+	if err != nil {
+		return err
+	}
+	return response.Success(c, data)
+}
+
+func drawQueryOptions(c *fiber.Ctx) lotteryService.DrawQueryOptions {
+	return lotteryService.DrawQueryOptions{
 		VerificationStatus: c.Query("verificationStatus"),
 		Page:               parseIntValue(c.Query("page"), 1),
 		PageSize:           parseIntValue(c.Query("pageSize"), 20),
@@ -41,11 +50,55 @@ func ListDrawHistory(c *fiber.Ctx) error {
 		Issue:              c.Query("issue"),
 		DrawDate:           c.Query("drawDate"),
 		Sort:               c.Query("sort", "latest"),
-	})
+	}
+}
+
+// @Summary 按历史开奖筛选条件分组待核对、不可用和奖级不完整记录
+// @Tags lottery
+// @Produce json
+// @Security BearerAuth
+// @Param lotteryCode query string false "彩种"
+// @Param issue query string false "期号"
+// @Param drawDate query string false "开奖日期"
+// @Param verificationStatus query string false "核对状态" Enums(pending, matched, mismatch, partial, unavailable)
+// @Success 200 {object} VerificationPlanResponse
+// @Router /lotteries/draws/verification-batches [get]
+func PlanVerificationBatches(c *fiber.Ctx) error {
+	if _, err := currentUserID(c); err != nil {
+		return err
+	}
+	batches, err := lotteryService.PlanVerificationBatches(drawQueryOptions(c))
 	if err != nil {
 		return err
 	}
-	return response.Success(c, data)
+	return response.Success(c, batches)
+}
+
+// @Summary 批量核对同一彩种最多 30 期，不改变账号结算来源
+// @Tags lottery
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param request body lotteryService.VerificationBatch true "待核对记录 ID"
+// @Success 200 {object} VerificationBatchResponse
+// @Failure 400 {object} ErrorResponse
+// @Router /lotteries/draws/verify-batch [post]
+func VerifyDrawBatch(c *fiber.Ctx) error {
+	if _, err := currentUserID(c); err != nil {
+		return err
+	}
+	var batch lotteryService.VerificationBatch
+	if err := c.BodyParser(&batch); err != nil {
+		return response.Error(c, "无效的批量核对参数", fiber.StatusBadRequest)
+	}
+	counts, err := lotteryService.VerifyDrawBatch(c.Context(), batch)
+	if errors.Is(err, lotteryService.ErrInvalidVerificationBatch) {
+		return response.Error(c, err.Error(), fiber.StatusBadRequest)
+	}
+	if err != nil {
+		return err
+	}
+	return response.Success(c, counts)
 }
 
 // @Summary 单独从官方渠道核对已入库开奖，不修改票据结算

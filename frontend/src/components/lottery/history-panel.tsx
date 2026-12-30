@@ -45,7 +45,22 @@ const statusClassMap: Record<string, string> = {
   not_won: "border-rose-200 bg-rose-50 text-rose-700",
 };
 
-interface HistoryPanelProps {
+interface TicketVerificationProps {
+  verifyingId: string;
+  onVerify: (id: string) => void;
+}
+
+function TicketVerificationButton({ ticket, verifyingId, onVerify }: TicketVerificationProps & { ticket: Ticket }) {
+  const id = ticket.drawId;
+  if (!id) return null;
+  return (
+    <Button type="button" size="sm" variant="outline" disabled={!!verifyingId} onClick={() => onVerify(id)}>
+      {verifyingId === id ? "核对中…" : ticket.official ? "再次核对" : "核对"}
+    </Button>
+  );
+}
+
+interface HistoryPanelProps extends TicketVerificationProps {
   onSettle: SettleDraw;
   displayMode: LotteryDisplayMode;
   tickets: Ticket[];
@@ -84,7 +99,7 @@ const sortOptions = [
   { value: "cost_high", label: "花费金额" },
 ];
 
-function HistoryTable(props: {
+function HistoryTable(props: TicketVerificationProps & {
   items: Ticket[];
   recheckPending: boolean;
   onSelectTicket: (ticket: Ticket) => void;
@@ -136,7 +151,12 @@ function HistoryTable(props: {
                   >
                     {statusLabelMap[ticket.status] || ticket.status}
                   </span>
-                  {ticket.drawRedNumbers && <div className="mt-1"><VerificationBadge result={ticket} /></div>}
+                  {ticket.drawRedNumbers && (
+                    <div className="mt-1 flex items-center gap-2">
+                      <VerificationBadge result={ticket} />
+                      <TicketVerificationButton ticket={ticket} verifyingId={props.verifyingId} onVerify={props.onVerify} />
+                    </div>
+                  )}
                 </TableCell>
                 <TableCell className="min-w-[220px]">
                   {ticket.drawRedNumbers && ticket.drawBlueNumbers ? (
@@ -422,6 +442,8 @@ export function HistoryPanel(props: HistoryPanelProps) {
           {isWebDisplay ? (
             <HistoryTable
               items={tickets}
+              verifyingId={props.verifyingId}
+              onVerify={props.onVerify}
               recheckPending={recheckPending}
               onSelectTicket={onSelectTicket}
               onEditTicket={onEditTicket}
@@ -594,7 +616,14 @@ export function HistoryPanel(props: HistoryPanelProps) {
         }
         onOpenChange={(open) => onSelectTicket(open ? selectedTicket : null)}
       >
-        {selectedTicket ? <TicketCard ticket={selectedTicket} onSettle={props.onSettle} /> : null}
+        {selectedTicket && (
+          <TicketCard
+            ticket={selectedTicket}
+            onSettle={props.onSettle}
+            verificationAction={<TicketVerificationButton ticket={selectedTicket} verifyingId={props.verifyingId} onVerify={props.onVerify} />}
+            verifying={!!props.verifyingId}
+          />
+        )}
       </DetailSheet>
     </div>
   );

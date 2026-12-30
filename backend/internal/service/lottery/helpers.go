@@ -196,6 +196,9 @@ func extractString(item map[string]any, keys ...string) string {
 			}
 		case json.Number:
 			return actual.String()
+		case float64:
+			// JSON 数字型期号不能被格式化成科学计数法。
+			return strconv.FormatFloat(actual, 'f', -1, 64)
 		default:
 			return fmt.Sprintf("%v", actual)
 		}

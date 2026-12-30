@@ -96,6 +96,20 @@ type SettlementResponse struct {
 	Time string                          `json:"time"`
 }
 
+type VerificationPlanResponse struct {
+	Flag bool                               `json:"flag"`
+	Code int                                `json:"code"`
+	Data []lotteryService.VerificationBatch `json:"data"`
+	Time string                             `json:"time"`
+}
+
+type VerificationBatchResponse struct {
+	Flag bool                              `json:"flag"`
+	Code int                               `json:"code"`
+	Data lotteryService.VerificationCounts `json:"data"`
+	Time string                            `json:"time"`
+}
+
 type VerifiedDrawResponse struct {
 	Flag bool                           `json:"flag"`
 	Code int                            `json:"code"`

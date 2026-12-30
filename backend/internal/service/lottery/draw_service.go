@@ -382,7 +382,13 @@ func saveDrawItem(lotteryType model.LotteryType, item map[string]any, options sa
 		return false, "", err
 	}
 
-	issue := normalizeIssueByCode(lotteryType.Code, resolveValue(options.ExpectedIssue, extractString(item, "issueno", "issue")))
+	// 休市会使按星期推算的期号偏移，不能用推算期号覆盖接口已公布的期号。
+	issue := normalizeIssueByCode(lotteryType.Code, extractString(item, "issueno", "issue"))
+	if issue == "" {
+		issue = options.ExpectedIssue
+	} else if issue != options.ExpectedIssue {
+		options.ExpectedDrawDate = time.Time{}
+	}
 
 	redNumbers, blueNumbers := parseDrawNumbers(lotteryType, item)
 	if issue == "" || redNumbers == "" || blueNumbers == "" {
@@ -402,7 +408,10 @@ func saveDrawItem(lotteryType model.LotteryType, item map[string]any, options sa
 		return false, "", err
 	}
 
-	draw.DrawDate = resolveDrawDateForSave(definition, issue, options.ExpectedDrawDate, parseDrawDate(extractString(item, "opendate", "awardtime", "drawdate")))
+	providerDate := parseDrawDate(extractString(item, "opendate", "awardtime", "drawdate"))
+	if !providerDate.IsZero() || draw.DrawDate.IsZero() {
+		updateDrawDate(&draw, resolveDrawDateForSave(definition, issue, options.ExpectedDrawDate, providerDate))
+	}
 	draw.RedNumbers = redNumbers
 	draw.BlueNumbers = blueNumbers
 	draw.SaleAmount = parseFloat(item["saleamount"])
@@ -424,11 +433,13 @@ func saveDrawItem(lotteryType model.LotteryType, item map[string]any, options sa
 		}
 		records := buildDrawPrizes(draw.Id, item)
 		if !isCreate {
-			if draw.Official != nil {
+			if draw.Official != nil && !draw.Official.RefreshFailed {
+				draw.VerificationMessage = ""
 				draw.PrizeDetails = records
 				draw.VerificationStatus = compareOfficial(draw, draw.Official)
-			} else {
+			} else if draw.Official == nil {
 				draw.VerificationStatus = ""
+				draw.VerificationMessage = ""
 			}
 			if err := tx.Omit("PrizeDetails").Save(&draw).Error; err != nil {
 				return err
@@ -624,6 +635,12 @@ func resolveLatestSyncTarget(definition Definition, requestedIssue string) (stri
 }
 
 func resolveDrawDateForSave(definition Definition, issue string, expectedDrawDate time.Time, providerDrawDate time.Time) time.Time {
+	if !providerDrawDate.IsZero() {
+		if schedule, err := parseDrawSchedule(definition); err == nil {
+			return schedule.atDate(providerDrawDate)
+		}
+		return providerDrawDate
+	}
 	if !expectedDrawDate.IsZero() {
 		return expectedDrawDate
 	}
@@ -635,9 +652,6 @@ func resolveDrawDateForSave(definition Definition, issue string, expectedDrawDat
 		}
 	}
 
-	if !providerDrawDate.IsZero() {
-		return providerDrawDate
-	}
 	return time.Time{}
 }
 

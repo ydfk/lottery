@@ -4,6 +4,7 @@ import type {
   DrawResult,
   DrawResultFilters,
   DrawResultPage,
+  VerificationCounts,
   SettlementRequest,
   SettlementResult,
   ParsedEntry,
@@ -24,12 +25,8 @@ export function getDashboard() {
   return apiGet<DashboardData>(`/api/lotteries/dashboard`);
 }
 
-export function getDrawResults(page: number, pageSize: number, filters: DrawResultFilters) {
-  const query = new URLSearchParams({
-    page: String(page),
-    pageSize: String(pageSize),
-    sort: filters.sort || "latest",
-  });
+function drawQuery(filters: DrawResultFilters) {
+  const query = new URLSearchParams({ sort: filters.sort || "latest" });
   if (filters.lotteryCode) {
     query.set("lotteryCode", filters.lotteryCode);
   }
@@ -42,7 +39,22 @@ export function getDrawResults(page: number, pageSize: number, filters: DrawResu
   if (filters.drawDate) {
     query.set("drawDate", filters.drawDate);
   }
+  return query;
+}
+
+export function getDrawResults(page: number, pageSize: number, filters: DrawResultFilters) {
+  const query = drawQuery(filters);
+  query.set("page", String(page));
+  query.set("pageSize", String(pageSize));
   return apiGet<DrawResultPage>(`/api/lotteries/draws/history?${query.toString()}`);
+}
+
+export function planVerificationBatches(filters: DrawResultFilters) {
+  return apiGet<{ ids: string[] }[]>(`/api/lotteries/draws/verification-batches?${drawQuery(filters)}`);
+}
+
+export function verifyDrawBatch(ids: string[]) {
+  return apiPost<VerificationCounts>("/api/lotteries/draws/verify-batch", { ids });
 }
 
 export function settleDraw(id: string, request: SettlementRequest) {

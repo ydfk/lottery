@@ -25,11 +25,12 @@ type ScanTicketInput struct {
 }
 
 type TicketDetail struct {
-	DrawID             string              `json:"drawId,omitempty"`
-	Settlement         *SettlementInfo     `json:"settlement,omitempty"`
-	VerificationStatus string              `json:"verificationStatus,omitempty"`
-	Official           *model.OfficialDraw `json:"official,omitempty"`
-	OfficialTicket     *OfficialTicket     `json:"officialTicket,omitempty"`
+	DrawID              string              `json:"drawId,omitempty"`
+	Settlement          *SettlementInfo     `json:"settlement,omitempty"`
+	VerificationMessage string              `json:"verificationMessage,omitempty"`
+	VerificationStatus  string              `json:"verificationStatus,omitempty"`
+	Official            *model.OfficialDraw `json:"official,omitempty"`
+	OfficialTicket      *OfficialTicket     `json:"officialTicket,omitempty"`
 	model.Ticket
 	ImageURL        string                      `json:"imageUrl"`
 	DrawDate        *time.Time                  `json:"drawDate"`
@@ -437,9 +438,12 @@ func buildTicketDetail(tx *gorm.DB, ticket model.Ticket) (*TicketDetail, error) 
 		detail.DrawID = draw.Id.String()
 		detail.DrawRedNumbers = draw.RedNumbers
 		detail.DrawBlueNumbers = draw.BlueNumbers
+		detail.VerificationMessage = draw.VerificationMessage
 		detail.VerificationStatus = draw.VerificationStatus
 		detail.Official = draw.Official
-		detail.OfficialTicket = compareTicket(ticket, draw.Official)
+		if draw.Official != nil && !draw.Official.RefreshFailed {
+			detail.OfficialTicket = compareTicket(ticket, draw.Official)
+		}
 		selected, err := selectedOfficial(tx, ticket.UserID, ticket.LotteryCode, ticket.Issue)
 		if err != nil {
 			return nil, err
@@ -487,7 +491,7 @@ func findSettlementDraw(code string, issue string) (*model.DrawResult, error) {
 
 func findTicketDisplayDraw(tx *gorm.DB, code string, issue string) (*model.DrawResult, error) {
 	draws := make([]model.DrawResult, 0)
-	if err := tx.Select("id", "issue", "draw_date", "red_numbers", "blue_numbers", "verification_status", "official").
+	if err := tx.Select("id", "issue", "draw_date", "red_numbers", "blue_numbers", "verification_status", "verification_message", "official").
 		Where("lottery_code = ? AND issue IN ?", code, issueAliases(code, issue)).
 		Order("created_at desc").
 		Order("issue desc").

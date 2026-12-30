@@ -8,6 +8,8 @@ func RegisterRoutes(router fiber.Router) {
 	group.Get("/dashboard", GetGlobalDashboard)
 	group.Get("/dashboard/trend", GetDashboardTrend)
 	group.Get("/draws/history", ListDrawHistory)
+	group.Get("/draws/verification-batches", PlanVerificationBatches)
+	group.Post("/draws/verify-batch", VerifyDrawBatch)
 	group.Post("/draws/:id/verify", VerifyDraw)
 	group.Post("/draws/:id/settlement", SetIssueSettlement)
 	group.Get("/recommendations", ListAllRecommendations)

@@ -27,7 +27,16 @@ export interface SettlementResult {
 
 export type SettleDraw = (id: string, request: SettlementRequest) => Promise<SettlementResult | undefined>;
 
+export interface VerificationCounts {
+  matched: number;
+  mismatch: number;
+  partial: number;
+  unavailable: number;
+  skipped: number;
+}
+
 export interface OfficialVerification {
+  verificationMessage?: string;
   settlement?: {
     checkedAt: string;
     redNumbers: string;

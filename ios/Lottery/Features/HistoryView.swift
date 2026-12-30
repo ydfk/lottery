@@ -179,7 +179,8 @@ struct HistoryView: View {
                 }
                 if !ticket.drawRedNumbers.isEmpty {
                     OfficialVerificationView(
-                        status: ticket.verificationStatus, official: ticket.official, ticket: ticket.officialTicket,
+                        status: ticket.verificationStatus, official: ticket.official,
+                        verificationMessage: ticket.verificationMessage, ticket: ticket.officialTicket,
                         settlement: ticket.settlement, drawId: ticket.drawId, ticketId: ticket.id,
                         lotteryCode: ticket.lotteryCode, issue: ticket.issue
                     ) { result in
@@ -347,15 +348,12 @@ private struct HistoryFilterSheet: View {
     }
 }
 
-private struct TicketRow: View {
+struct TicketRow: View {
     let ticket: Ticket
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             header
-            if !ticket.drawRedNumbers.isEmpty {
-                VerificationLabel(status: ticket.verificationStatus, ticket: ticket.officialTicket, settlement: ticket.settlement)
-            }
             LotteryDateStrip(
                 createdAt: ticket.createdAt,
                 drawDate: ticket.drawDate ?? ticket.manualDrawDate
@@ -380,15 +378,34 @@ private struct TicketRow: View {
 
     private var header: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) {
+            HStack(spacing: 4) {
                 identity
-                Spacer(minLength: 8)
-                StatusPill(status: ticket.status)
+                Spacer(minLength: 0)
+                statuses
+            }
+            HStack(spacing: 4) {
+                Text(LotteryKind(rawValue: ticket.lotteryCode)?.name ?? ticket.lotteryCode).font(.subheadline.bold())
+                Text(ticket.issue).font(.subheadline).foregroundStyle(.secondary)
+                recommendationTag
+                Spacer(minLength: 0)
+                statuses
             }
             VStack(alignment: .leading, spacing: 6) {
                 identity
-                StatusPill(status: ticket.status)
+                statuses
             }
+        }
+    }
+
+    private var statuses: some View {
+        HStack(spacing: 5) {
+            if !ticket.drawRedNumbers.isEmpty {
+                VerificationLabel(
+                    status: ticket.verificationStatus, ticket: ticket.officialTicket,
+                    settlement: ticket.settlement, compact: true
+                )
+            }
+            StatusPill(status: ticket.status)
         }
     }
 
@@ -398,11 +415,15 @@ private struct TicketRow: View {
                 .font(.headline)
             Text("第 \(ticket.issue) 期")
                 .foregroundStyle(.secondary)
-            if ticket.recommendation != nil || ticket.recommendationId != nil {
-                Text("推荐")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(LotteryPalette.blue)
-            }
+            recommendationTag
+        }
+    }
+
+    @ViewBuilder private var recommendationTag: some View {
+        if ticket.recommendation != nil || ticket.recommendationId != nil {
+            Text("推荐")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(LotteryPalette.blue)
         }
     }
 }

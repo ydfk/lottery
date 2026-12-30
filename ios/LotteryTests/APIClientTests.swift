@@ -173,6 +173,19 @@ struct APIClientTests {
         }
     }
 
+    @Test("本地与极速原始期号冲突时展示核对原因，不使用其他期公告")
+    func verificationIssueConflict() async throws {
+        let api = makeClient()
+        MockURLProtocol.handler = { request in
+            let json = #"{"flag":true,"code":200,"data":{"id":"one","createdAt":"","updatedAt":"","lotteryCode":"ssq","issue":"2026152","drawDate":"2026-12-29","redNumbers":"05,07,15,18,27,32","blueNumbers":"03","saleAmount":0,"prizePoolAmount":0,"source":"jisuapi","rawPayload":"","prizeDetails":[],"verificationStatus":"mismatch","verificationMessage":"本地期号 2026152 与极速数据原始期号 2026150 不同。"}}"#
+            return Self.response(for: request, json: json)
+        }
+        let result = try await api.verifyDraw(id: "one")
+        #expect(result.verificationStatus == .mismatch)
+        #expect(result.verificationMessage?.contains("2026150") == true)
+        #expect(result.official == nil)
+    }
+
     @Test("官方核对返回差异和公告快照")
     func verifyDrawContract() async throws {
         let api = makeClient()

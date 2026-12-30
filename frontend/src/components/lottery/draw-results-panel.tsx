@@ -20,6 +20,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { VerificationBadge, VerificationDetails, verificationLabels } from "@/components/lottery/official-verification";
+import { BatchVerification } from "@/components/lottery/batch-verification";
 import { DetailSheet } from "@/components/lottery/detail-sheet";
 import { LotteryNumberTrend } from "@/components/lottery/lottery-number-trend";
 import { NumberBalls } from "@/components/lottery/number-balls";
@@ -48,6 +49,7 @@ interface DrawResultsPanelProps {
   syncPending: boolean;
   onFiltersChange: (filters: DrawResultFilters) => void;
   onLoadMore: () => void;
+  onBatchRefresh?: () => Promise<void>;
   onRetryTrend: (lotteryCode: TrendLotteryCode) => void;
   onSettle?: SettleDraw;
   onVerifyDraw: (draw: DrawResult) => Promise<DrawResult | undefined>;
@@ -116,6 +118,9 @@ function DrawInfoItem(props: { label: string; value: string | number }) {
 function DrawHistoryTable(props: {
   items: DrawResult[];
   onSelectDraw: (draw: DrawResult) => void;
+  onVerify: DrawResultsPanelProps["onVerifyDraw"];
+  pendingId: string;
+  disabled: boolean;
 }) {
   const { items, onSelectDraw } = props;
 
@@ -139,29 +144,37 @@ function DrawHistoryTable(props: {
             {items.map((item) => (
               <TableRow
                 key={item.id}
-                role="button"
-                tabIndex={0}
-                aria-label={`查看${getLotteryDisplayName(item.lotteryCode)}第${formatLotteryIssue(
-                  item.lotteryCode,
-                  item.issue
-                )}期开奖详情`}
-                className="cursor-pointer focus-visible:bg-slate-100 focus-visible:outline-none"
+                className="cursor-pointer"
                 onClick={() => onSelectDraw(item)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" || event.key === " ") {
-                    event.preventDefault();
-                    onSelectDraw(item);
-                  }
-                }}
               >
                 <TableCell className="pl-4">
                   <Badge variant="secondary">{getLotteryDisplayName(item.lotteryCode)}</Badge>
                 </TableCell>
                 <TableCell className="font-medium text-slate-900">
-                  第 {formatLotteryIssue(item.lotteryCode, item.issue)} 期
+                  <button
+                    type="button"
+                    className="hover:underline"
+                    aria-label={`查看${getLotteryDisplayName(item.lotteryCode)}第${formatLotteryIssue(item.lotteryCode, item.issue)}期开奖详情`}
+                  >
+                    第 {formatLotteryIssue(item.lotteryCode, item.issue)} 期
+                  </button>
                 </TableCell>
                 <TableCell className="text-slate-600">
-                  <VerificationBadge result={item} />
+                  <div className="flex items-center gap-2">
+                    <VerificationBadge result={item} />
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={props.disabled || !!props.pendingId}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        void props.onVerify(item);
+                      }}
+                    >
+                      {props.pendingId === item.id ? "处理中…" : item.official ? "再次核对" : "核对"}
+                    </Button>
+                  </div>
                 </TableCell>
                 <TableCell className="text-slate-600">
                   {formatLotteryDrawDate(item.drawDate)}
@@ -343,6 +356,7 @@ export function DrawResultsPanel(props: DrawResultsPanelProps) {
   } = props;
   const [selectedDraw, setSelectedDraw] = useState<DrawResult | null>(null);
   const [viewMode, setViewMode] = useState<"trend" | "list">("trend");
+  const [batchRunning, setBatchRunning] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [syncLotteryCode, setSyncLotteryCode] = useState("");
   const [syncIssue, setSyncIssue] = useState("");
@@ -393,7 +407,7 @@ export function DrawResultsPanel(props: DrawResultsPanelProps) {
 
   useEffect(() => {
     const target = loadMoreTriggerRef.current;
-    if (showTrend || !target || !hasMore || loading || loadingMore) {
+    if (showTrend || batchRunning || !target || !hasMore || loading || loadingMore) {
       return;
     }
 
@@ -408,7 +422,7 @@ export function DrawResultsPanel(props: DrawResultsPanelProps) {
 
     observer.observe(target);
     return () => observer.disconnect();
-  }, [hasMore, loading, loadingMore, onLoadMore, showTrend]);
+  }, [batchRunning, hasMore, loading, loadingMore, onLoadMore, showTrend]);
 
   useEffect(() => {
     if (hasActiveFilters) {
@@ -450,7 +464,7 @@ export function DrawResultsPanel(props: DrawResultsPanelProps) {
 
   return (
     <div className="space-y-6">
-      <section className="rounded-[1.6rem] border border-white/60 bg-white/88 p-4 shadow-[0_16px_40px_rgba(15,23,42,0.08)] backdrop-blur">
+      <fieldset disabled={batchRunning} className="min-w-0 rounded-[1.6rem] border border-white/60 bg-white/88 p-4 shadow-[0_16px_40px_rgba(15,23,42,0.08)] backdrop-blur">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <Badge className="bg-slate-900 text-white hover:bg-slate-900">开奖</Badge>
@@ -556,7 +570,7 @@ export function DrawResultsPanel(props: DrawResultsPanelProps) {
               </Button>
             </div>
             <p className="mt-2 text-xs text-slate-500">
-              同步仅更新极速数据。官方核对按服务器计划执行，也可在开奖详情中手动核对。
+              同步仅更新极速数据。可在开奖列表或详情中手动核对。
             </p>
           </div>
         ) : null}
@@ -634,7 +648,17 @@ export function DrawResultsPanel(props: DrawResultsPanelProps) {
             </div>
           </div>
         ) : null}
-      </section>
+      </fieldset>
+
+      {!showTrend && (displayMode === "web" || batchRunning) && props.onBatchRefresh && (
+        <BatchVerification
+          filters={filters}
+          running={batchRunning}
+          onRunningChange={setBatchRunning}
+          disabled={loading || loadingMore || syncPending || !!completePendingId || !total}
+          onRefresh={props.onBatchRefresh}
+        />
+      )}
 
       {showTrend ? (
         <LotteryNumberTrend trends={numberTrends} onRetry={onRetryTrend} />
@@ -646,7 +670,13 @@ export function DrawResultsPanel(props: DrawResultsPanelProps) {
         </Card>
       ) : items.length > 0 ? (
         <>
-          <DrawHistoryTable items={items} onSelectDraw={setSelectedDraw} />
+          <DrawHistoryTable
+            items={items}
+            onSelectDraw={setSelectedDraw}
+            onVerify={props.onVerifyDraw}
+            pendingId={completePendingId}
+            disabled={batchRunning || loadingMore}
+          />
 
           <div ref={loadMoreTriggerRef} className="space-y-3">
             <p className="text-center text-sm text-slate-500">
@@ -658,7 +688,7 @@ export function DrawResultsPanel(props: DrawResultsPanelProps) {
                   type="button"
                   variant="secondary"
                   className="h-11 rounded-2xl px-6"
-                  disabled={loadingMore}
+                  disabled={loadingMore || batchRunning}
                   onClick={onLoadMore}
                 >
                   {loadingMore ? "加载中..." : "加载更多"}
@@ -677,7 +707,7 @@ export function DrawResultsPanel(props: DrawResultsPanelProps) {
 
       <DrawDetailSheet
         draw={selectedDraw}
-        completePendingId={completePendingId}
+        completePendingId={batchRunning && selectedDraw ? selectedDraw.id : completePendingId}
         onSettle={props.onSettle && (async (id, request) => {
           const result = await props.onSettle?.(id, request);
           if (result) setSelectedDraw((current) => current?.id === id ? result.draw : current);

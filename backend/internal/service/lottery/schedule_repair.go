@@ -1,6 +1,7 @@
 package lottery
 
 import (
+	"encoding/json"
 	"time"
 
 	model "go-fiber-starter/internal/model/lottery"
@@ -19,14 +20,15 @@ func normalizeLocalScheduleDates(definition Definition) error {
 		return err
 	}
 
-	if _, ok, err := parseConfiguredAnchor(definition, schedule); err != nil {
+	if _, _, err := parseConfiguredAnchor(definition, schedule); err != nil {
 		return err
-	} else if !ok {
-		return nil
 	}
 
 	return db.DB.Transaction(func(tx *gorm.DB) error {
 		if err := normalizeDrawResultDates(tx, definition); err != nil {
+			return err
+		}
+		if err := repairHistoricalIssues(tx, definition); err != nil {
 			return err
 		}
 		return normalizeRecommendationDates(tx, definition)
@@ -61,16 +63,36 @@ func normalizeDrawResultDates(tx *gorm.DB, definition Definition) error {
 	}
 
 	for _, item := range items {
-		expectedDrawDate, ok, err := resolveLocalDrawByIssue(definition, item.Issue)
-		if err != nil {
-			return err
+		// 旧记录也保留数据源提供的开奖日，避免重启时按固定星期再次错位。
+		var payload map[string]any
+		var expectedDrawDate time.Time
+		if json.Unmarshal([]byte(item.RawPayload), &payload) == nil {
+			providerDate := parseDrawDate(extractString(payload, "opendate", "awardtime", "drawdate"))
+			if !providerDate.IsZero() {
+				expectedDrawDate = resolveDrawDateForSave(definition, item.Issue, time.Time{}, providerDate)
+			}
 		}
-		if !ok || sameDateTime(item.DrawDate, expectedDrawDate) {
+		if expectedDrawDate.IsZero() {
+			// 无原始开奖日时，保留已有日期，避免用日历推算值反复改写历史数据。
+			if !item.DrawDate.IsZero() {
+				continue
+			}
+			date, ok, err := resolveLocalDrawByIssue(definition, item.Issue)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				continue
+			}
+			expectedDrawDate = date
+		}
+		if sameDateTime(item.DrawDate, expectedDrawDate) {
 			continue
 		}
-		if err := tx.Model(&model.DrawResult{}).
-			Where("id = ?", item.Id).
-			Update("draw_date", expectedDrawDate).Error; err != nil {
+		updateDrawDate(&item, expectedDrawDate)
+		if err := tx.Model(&item).
+			Select("DrawDate", "Official", "VerificationStatus", "VerificationMessage", "VerificationAttempt").
+			Updates(&item).Error; err != nil {
 			return err
 		}
 	}
@@ -84,11 +106,15 @@ func normalizeRecommendationDates(tx *gorm.DB, definition Definition) error {
 	}
 
 	for _, item := range items {
+		// 已保存的推荐日期是判断旧期号是否错位的依据，不能在冲突未解决时覆盖。
+		if item.DrawDate != nil && !item.DrawDate.IsZero() {
+			continue
+		}
 		expectedDrawDate, ok, err := resolveLocalDrawByIssue(definition, item.Issue)
 		if err != nil {
 			return err
 		}
-		if !ok || (item.DrawDate != nil && sameDateTime(*item.DrawDate, expectedDrawDate)) {
+		if !ok {
 			continue
 		}
 		if err := tx.Model(&model.Recommendation{}).
@@ -105,4 +131,20 @@ func sameDateTime(left time.Time, right time.Time) bool {
 		return true
 	}
 	return left.In(time.Local).Equal(right.In(time.Local))
+}
+
+// 更换开奖日后旧快照仍可供对照，但不能继续沿用其核对结论或用于新结算。
+func updateDrawDate(draw *model.DrawResult, date time.Time) {
+	changed := !normalizeDateOnly(draw.DrawDate).Equal(normalizeDateOnly(date))
+	draw.DrawDate = date
+	if !changed {
+		return
+	}
+	draw.VerificationStatus = ""
+	draw.VerificationMessage = ""
+	draw.VerificationAttempt = nil
+	if draw.Official != nil {
+		draw.Official.RefreshFailed = true
+		draw.VerificationMessage = "开奖日期已更正，请重新核对官方公告。"
+	}
 }

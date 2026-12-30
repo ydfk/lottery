@@ -3,8 +3,10 @@ package lottery
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
+	"net"
 	"slices"
 	"strings"
 	"time"
@@ -37,14 +39,30 @@ func officialPrizeName(name string) string {
 	return prizeParentheses.Replace(normalizePrizeName(name))
 }
 
+func providerIssue(draw model.DrawResult) string {
+	var payload map[string]any
+	if json.Unmarshal([]byte(draw.RawPayload), &payload) != nil {
+		return ""
+	}
+	issue := normalizeIssueByCode(draw.LotteryCode, extractString(payload, "issueno", "issue"))
+	if !validOfficialIssue(issue) {
+		return ""
+	}
+	return issue
+}
+
+func issueConflict(draw model.DrawResult) string {
+	if issue := providerIssue(draw); issue != "" && issue != normalizeIssueByCode(draw.LotteryCode, draw.Issue) {
+		return fmt.Sprintf("本地期号 %s 与极速数据原始期号 %s 不同。", draw.Issue, issue)
+	}
+	return ""
+}
+
 func compareOfficial(draw model.DrawResult, official *model.OfficialDraw) string {
 	official.Differences = []string{}
 	difference := func(message string) { official.Differences = append(official.Differences, message) }
-	var payload map[string]any
-	if json.Unmarshal([]byte(draw.RawPayload), &payload) == nil {
-		if issue := extractString(payload, "issueno", "issue"); issue != "" && normalizeIssueByCode(draw.LotteryCode, issue) != normalizeIssueByCode(draw.LotteryCode, draw.Issue) {
-			difference("接口原始期号与本期开奖期号不同")
-		}
+	if conflict := issueConflict(draw); conflict != "" {
+		difference(conflict)
 	}
 	if formatNumbers(parseCSVNumbers(draw.RedNumbers)) != official.RedNumbers || formatNumbers(parseCSVNumbers(draw.BlueNumbers)) != official.BlueNumbers {
 		difference("开奖号码不同")
@@ -125,23 +143,57 @@ func VerifyDraw(ctx context.Context, id uuid.UUID) (*DrawHistoryItem, error) {
 
 func verifyOfficial(ctx context.Context, draw *model.DrawResult) error {
 	attempted := time.Now()
-	official, err := fetchOfficialDraw(ctx, draw.LotteryCode, draw.Issue)
+	official, err := fetchOfficialDraw(ctx, *draw)
+	return recordVerification(draw, attempted, official, err)
+}
+
+func isOfficialIssueConflict(err error) bool {
+	var conflict officialIssueConflict
+	return errors.As(err, &conflict)
+}
+
+func verificationFailure(draw model.DrawResult, err error) string {
+	var networkError net.Error
+	switch {
+	case isOfficialIssueConflict(err):
+		return err.Error()
+	case errors.Is(err, errNoOfficialIssue):
+		if conflict := issueConflict(draw); conflict != "" {
+			return conflict + "官网未返回本地期号的公告。请核实票面期号后按原始期号同步，未跨期判奖。"
+		}
+		return fmt.Sprintf("官网未查到第 %s 期公告，请核实期号或稍后重试。", draw.Issue)
+	case errors.As(err, &networkError):
+		if networkError.Timeout() {
+			return "服务器访问官网超时，请稍后重试。"
+		}
+		return "服务器无法连接官网，请稍后重试。"
+	default:
+		return "官网未返回可用的开奖数据，请稍后重试。"
+	}
+}
+
+func recordVerification(draw *model.DrawResult, attempted time.Time, official *model.OfficialDraw, err error) error {
+	draw.VerificationMessage = ""
 	if err == nil {
 		draw.Official = official
 		draw.VerificationStatus = compareOfficial(*draw, official)
 	} else {
+		draw.VerificationMessage = verificationFailure(*draw, err)
 		// 短时不可用不能清除已有的差异，保留上次快照及核对时间。
 		if draw.Official != nil {
 			draw.Official.RefreshFailed = true
 		} else {
 			draw.VerificationStatus = verificationUnavailable
 		}
+		if isOfficialIssueConflict(err) || (errors.Is(err, errNoOfficialIssue) && issueConflict(*draw) != "") {
+			draw.VerificationStatus = verificationMismatch
+		}
 		logger.Warn("官方核对失败 %s %s: %v", draw.LotteryCode, draw.Issue, err)
 	}
 	draw.VerificationAttempt = &attempted
 	// 网络请求期间主数据可能重新同步，过期结果不得写回。
 	result := db.DB.Model(draw).Where("updated_at = ? AND (verification_attempt IS NULL OR verification_attempt < ?)", draw.UpdatedAt, attempted).
-		Select("Official", "VerificationStatus", "VerificationAttempt").UpdateColumns(draw)
+		Select("Official", "VerificationStatus", "VerificationAttempt", "VerificationMessage").UpdateColumns(draw)
 	if result.Error != nil {
 		return result.Error
 	}
@@ -179,6 +231,9 @@ func verifyScheduledDraw(ctx context.Context, code string, now time.Time) error 
 		start = start.AddDate(0, 0, -1)
 	}
 
+	if marketClosed(start) {
+		return nil
+	}
 	// 极速补偿会清空上次请求时间，但若已有明确结论，应保留结论并跳过官网请求。
 	var draws []model.DrawResult
 	err = db.DB.Preload("PrizeDetails").Where("lottery_code = ?", code).

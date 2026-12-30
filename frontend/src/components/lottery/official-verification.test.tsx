@@ -1,6 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { vi } from "vitest";
+import { HistoryPanel } from "@/components/lottery/history-panel";
 import { VerificationDetails } from "@/components/lottery/official-verification";
 import type { Ticket } from "@/types/lottery";
 
@@ -56,4 +57,56 @@ test("刷新失败时保留恢复入口并阻止采用失效公告", () => {
   expect(screen.getByRole("alert")).toHaveTextContent("本次查询失败");
   expect(screen.queryByRole("button", { name: "采用最新公告" })).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "恢复接口结算" })).toBeEnabled();
+});
+
+test("历史票据的待核对入口使用开奖 ID，不触发重判或结算", async () => {
+  const user = userEvent.setup();
+  const onVerify = vi.fn();
+  const onRecheckTicket = vi.fn();
+  const onSettle = vi.fn();
+  const item = {
+    ...ticket,
+    verificationStatus: undefined,
+    official: undefined,
+    officialTicket: undefined,
+    drawRedNumbers: "01,02,03,04,05,06",
+    drawBlueNumbers: "07",
+  };
+  const props = {
+    displayMode: "web" as const,
+    tickets: [item],
+    filters: { lotteryCode: "", status: "", sort: "latest" },
+    page: 1,
+    pageSize: 20,
+    total: 1,
+    loading: false,
+    loadingMore: false,
+    hasMore: false,
+    recheckPending: false,
+    deletePending: false,
+    verifyingId: "",
+    onVerify,
+    onSettle,
+    onRecheckTicket,
+    onFiltersChange: vi.fn(),
+    onPageChange: vi.fn(),
+    onLoadMore: vi.fn(),
+    onImportTickets: vi.fn(),
+    onOpenRecord: vi.fn(),
+    onSelectTicket: vi.fn(),
+    onEditTicket: vi.fn(),
+    onDeleteTicket: vi.fn(),
+  };
+  const view = render(<HistoryPanel {...props} selectedTicket={null} />);
+  expect(screen.getByText("待核对")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "核对" }));
+  expect(onVerify).toHaveBeenCalledWith("my-draw");
+  view.rerender(
+    <HistoryPanel {...props} selectedTicket={{ ...item, verificationMessage: "请核实票面期号" }} />
+  );
+  expect(await screen.findByText("请核实票面期号")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "核对" }));
+  expect(onVerify).toHaveBeenCalledTimes(2);
+  expect(onRecheckTicket).not.toHaveBeenCalled();
+  expect(onSettle).not.toHaveBeenCalled();
 });

@@ -3,6 +3,7 @@ import { History, LayoutDashboard, List, ReceiptText, ScrollText, Sparkles } fro
 import { toast } from "sonner";
 import { AuthPanel } from "@/components/lottery/auth-panel";
 import { DashboardPanel } from "@/components/lottery/dashboard-panel";
+import { verificationLabels } from "@/components/lottery/official-verification";
 import { DrawResultsPanel } from "@/components/lottery/draw-results-panel";
 import {
   LotteryDisplayModeToggle,
@@ -864,16 +865,30 @@ export default function App() {
     }
   }
 
-  async function handleVerifyDraw(draw: DrawResultItem) {
+  async function handleVerifyDraw(draw: Pick<DrawResultItem, "id">) {
     setDrawCompletePendingId(draw.id);
     try {
       const updated = await verifyDraw(draw.id);
+      if (updated.verificationMessage) {
+        toast.warning(updated.verificationMessage);
+      } else if (updated.verificationStatus) {
+        toast.info(`第 ${updated.issue} 期 · ${verificationLabels[updated.verificationStatus]}`);
+      }
       if (drawFilters.verificationStatus && updated.verificationStatus !== drawFilters.verificationStatus) {
         await loadDrawResults(1, false, drawFilters);
       } else {
         setDrawResults((items) => items.map((item) => item.id === draw.id ? updated : item));
       }
-      void loadHistoryTickets(1, false, historyFilters);
+      if (activeTab === "history") {
+        const index = tickets.findIndex((ticket) => ticket.id === selectedHistoryTicket?.id);
+        const page = displayMode === "web" ? historyPage : Math.floor(Math.max(index, 0) / HISTORY_PAGE_SIZE) + 1;
+        const refreshed = await getTicketHistory(page, HISTORY_PAGE_SIZE, historyFilters);
+        const byId = new Map(refreshed.items.map((ticket) => [ticket.id, ticket]));
+        setTickets((items) => items.map((ticket) => byId.get(ticket.id) ?? ticket));
+        setSelectedHistoryTicket((current) => current && (byId.get(current.id) ?? current));
+      } else {
+        void loadHistoryTickets(1, false, historyFilters);
+      }
       return updated;
     } catch (error) {
       handleRequestError(error, "官方核对失败");
@@ -1151,6 +1166,12 @@ export default function App() {
           onSyncIssue={(lotteryCode, issue) => void handleSyncDrawIssue(lotteryCode, issue)}
           onSettle={changeSettlement}
           onVerifyDraw={handleVerifyDraw}
+          onBatchRefresh={async () => {
+            await Promise.all([
+              loadDrawResults(1, false, drawFilters),
+              loadHistoryTickets(1, false, historyFilters),
+            ]);
+          }}
           onCompleteDraw={handleCompleteDrawInfo}
         />
       );
@@ -1169,6 +1190,8 @@ export default function App() {
         total={historyTotal}
         onSettle={changeSettlement}
         selectedTicket={selectedHistoryTicket}
+        verifyingId={drawCompletePendingId}
+        onVerify={(id) => void handleVerifyDraw({ id })}
         recheckPending={recheckPending}
         deletePending={deletePending}
         onFiltersChange={handleHistoryFilterChange}

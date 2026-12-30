@@ -92,9 +92,9 @@ func TestOfficialRequestsOnlyOnScheduleOrManualCheck(t *testing.T) {
 	calls := map[string]int{}
 	officialClient = &http.Client{Transport: officialTransport(func(r *http.Request) (*http.Response, error) {
 		calls[r.URL.Host]++
-		body := welfareFixture
+		body := strings.Replace(welfareFixture, `"name":`, `"date":"2026-05-28(四)","name":`, 1)
 		if r.URL.Host == "webapi.sporttery.cn" {
-			body = sportsFixture
+			body = strings.Replace(sportsFixture, `"lotteryGameNum":`, `"lotteryDrawTime":"2026-05-27","lotteryGameNum":`, 1)
 		}
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
 	})}
@@ -153,10 +153,11 @@ func TestOfficialCompensationOnlyChecksUnfinishedPreviousDay(t *testing.T) {
 	requests := 0
 	officialClient = &http.Client{Transport: officialTransport(func(r *http.Request) (*http.Response, error) {
 		requests++
-		if r.URL.Query().Get("issueStart") != "2026060" {
+		if r.URL.Query().Get("dayStart") != "2026-12-31" || r.URL.Query().Get("dayEnd") != "2026-12-31" {
 			t.Fatal("不应请求当天或更早的开奖")
 		}
-		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(welfareFixture))}, nil
+		body := strings.Replace(welfareFixture, `"name":`, `"date":"2026-12-31(四)","name":`, 1)
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
 	})}
 	for _, draw := range []model.DrawResult{
 		{LotteryCode: "ssq", Issue: "2026059", DrawDate: morning.AddDate(0, 0, -2)},

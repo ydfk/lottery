@@ -3,6 +3,7 @@ package lottery
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -18,23 +19,73 @@ var officialClient = &http.Client{
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 }
 
-func fetchOfficialDraw(ctx context.Context, code, issue string) (*model.OfficialDraw, error) {
-	issue = normalizeIssueByCode(code, issue)
-	if len(issue) != 7 || !strings.HasPrefix(issue, "20") || !isDigits(issue) {
+var errNoOfficialIssue = errors.New("官方未返回指定期号")
+
+func validOfficialIssue(issue string) bool {
+	return len(issue) == 7 && strings.HasPrefix(issue, "20") && isDigits(issue)
+}
+
+func fetchOfficialDraw(ctx context.Context, draw model.DrawResult) (*model.OfficialDraw, error) {
+	issue := normalizeIssueByCode(draw.LotteryCode, draw.Issue)
+	if draw.LotteryCode == "ssq" && !draw.DrawDate.IsZero() {
+		date := draw.DrawDate.In(time.Local).Format(time.DateOnly)
+		page, err := fetchWelfareDates(ctx, date, date)
+		if err != nil {
+			return nil, err
+		}
+		return page.lookup(draw)
+	}
+	start, end := issue, issue
+	if draw.LotteryCode == "dlt" && !draw.DrawDate.IsZero() {
+		center := resolveValue(providerIssue(draw), issue)
+		start, end = sportsWindow(center, center)
+	}
+	page, err := fetchOfficialPage(ctx, draw.LotteryCode, start, end)
+	if err != nil {
+		return nil, err
+	}
+	return page.lookup(draw)
+}
+
+// 体彩接口仅按期号筛选，前后预留余量，以公告中的实际开奖日期定位。
+func sportsWindow(start, end string) (string, string) {
+	if !sameOfficialPage(start, end) {
+		return start, end
+	}
+	first, _ := strconv.Atoi(start[4:])
+	last, _ := strconv.Atoi(end[4:])
+	padding := (officialPageSize - (last - first + 1)) / 2
+	return fmt.Sprintf("%s%03d", start[:4], max(1, first-padding)), fmt.Sprintf("%s%03d", end[:4], min(999, last+padding))
+}
+
+const welfareNoticeURL = "https://www.cwl.gov.cn/cwl_admin/front/cwlkj/search/kjxx/findDrawNotice?name=ssq&issueCount="
+const welfareNoticeOptions = "&pageNo=1&pageSize=30&week=&systemType=PC"
+const welfareReferer = "https://www.cwl.gov.cn/ygkj/wqkjgg/ssq/"
+
+func fetchWelfareDates(ctx context.Context, start, end string) (officialPage, error) {
+	endpoint := welfareNoticeURL + "&issueStart=&issueEnd=&dayStart=" + start + "&dayEnd=" + end + welfareNoticeOptions
+	return requestOfficialPage(ctx, "ssq", endpoint, welfareReferer)
+}
+
+func fetchOfficialPage(ctx context.Context, code, start, end string) (officialPage, error) {
+	if !validOfficialIssue(start) || !validOfficialIssue(end) || start > end {
 		return nil, fmt.Errorf("期号无效")
 	}
 	var endpoint, referer string
 	switch code {
 	case "ssq":
-		endpoint = "https://www.cwl.gov.cn/cwl_admin/front/cwlkj/search/kjxx/findDrawNotice?name=ssq&issueCount=&issueStart=" + issue + "&issueEnd=" + issue + "&dayStart=&dayEnd=&pageNo=1&pageSize=30&week=&systemType=PC"
-		referer = "https://www.cwl.gov.cn/ygkj/wqkjgg/ssq/"
+		endpoint = welfareNoticeURL + "&issueStart=" + start + "&issueEnd=" + end + "&dayStart=&dayEnd=" + welfareNoticeOptions
+		referer = welfareReferer
 	case "dlt":
-		term := formatRemoteIssue(code, issue)
-		endpoint = "https://webapi.sporttery.cn/gateway/lottery/getHistoryPageListV1.qry?gameNo=85&provinceId=0&pageSize=30&isVerify=1&pageNo=1&startTerm=" + term + "&endTerm=" + term
+		endpoint = "https://webapi.sporttery.cn/gateway/lottery/getHistoryPageListV1.qry?gameNo=85&provinceId=0&pageSize=30&isVerify=1&pageNo=1&startTerm=" + formatRemoteIssue(code, start) + "&endTerm=" + formatRemoteIssue(code, end)
 		referer = "https://www.lottery.gov.cn/"
 	default:
 		return nil, fmt.Errorf("不支持该彩种的官方核对")
 	}
+	return requestOfficialPage(ctx, code, endpoint, referer)
+}
+
+func requestOfficialPage(ctx context.Context, code, endpoint, referer string) (officialPage, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return nil, err
@@ -50,14 +101,78 @@ func fetchOfficialDraw(ctx context.Context, code, issue string) (*model.Official
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("开奖公告 HTTP %d", resp.StatusCode)
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
 	if err != nil {
 		return nil, err
 	}
 	if code == "ssq" {
-		return parseWelfareDraw(body, issue)
+		return parseWelfarePage(body)
 	}
-	return parseSportsDraw(body, issue)
+	return parseSportsPage(body)
+}
+
+type officialEntry struct {
+	date string
+	draw *model.OfficialDraw
+}
+
+type officialPage map[string]officialEntry
+
+type officialIssueConflict string
+
+func (conflict officialIssueConflict) Error() string { return string(conflict) }
+
+func (page officialPage) lookup(draw model.DrawResult) (*model.OfficialDraw, error) {
+	issue := normalizeIssueByCode(draw.LotteryCode, draw.Issue)
+	if !draw.DrawDate.IsZero() {
+		date := draw.DrawDate.In(time.Local).Format(time.DateOnly)
+		var onDate string
+		for candidate, entry := range page {
+			if entry.date != date {
+				continue
+			}
+			if onDate != "" {
+				return nil, fmt.Errorf("同一彩种和开奖日出现多个期号")
+			}
+			onDate = candidate
+		}
+		if onDate == "" {
+			if entry, ok := page[issue]; ok && entry.date != "" {
+				return nil, officialIssueConflict(fmt.Sprintf("第 %s 期本地开奖日为 %s，官方公告为 %s，未跨日期判奖。", issue, date, entry.date))
+			}
+			return nil, errNoOfficialIssue
+		}
+		if onDate != issue {
+			// 同一日期只用于确认错期，不能将另一期的奖金用于本期票据。
+			other := page[onDate].draw
+			if other == nil {
+				return nil, fmt.Errorf("官方开奖号码无效")
+			}
+			comparison := "不同"
+			if other.RedNumbers == formatNumbers(parseCSVNumbers(draw.RedNumbers)) && other.BlueNumbers == formatNumbers(parseCSVNumbers(draw.BlueNumbers)) {
+				comparison = "一致"
+			}
+			return nil, officialIssueConflict(fmt.Sprintf("本地为第 %s 期，%s 官方公告为第 %s 期，开奖号码%s。请核实票面期号后按官方期号同步，未跨期判奖。", issue, date, onDate, comparison))
+		}
+	}
+	entry, ok := page[issue]
+	if !ok {
+		return nil, errNoOfficialIssue
+	}
+	if entry.draw == nil {
+		return nil, fmt.Errorf("官方开奖号码无效")
+	}
+	snapshot := *entry.draw
+	return &snapshot, nil
+}
+
+func officialDate(value string) string {
+	if len(value) >= 10 {
+		if _, err := time.Parse(time.DateOnly, value[:10]); err == nil {
+			return value[:10]
+		}
+	}
+	return ""
 }
 
 func officialNumbers(value string) []int {
@@ -92,12 +207,13 @@ func addOfficialPrize(draw *model.OfficialDraw, name, count, bonus string) {
 	draw.Prizes[name] = model.OfficialPrize{WinnerCount: winners, SingleBonus: float64(amount)}
 }
 
-func parseWelfareDraw(body []byte, issue string) (*model.OfficialDraw, error) {
+func parseWelfarePage(body []byte) (officialPage, error) {
 	var response struct {
-		State  *int
-		Result []struct {
-			Name, Code, Red, Blue, FyjCount, FyjMoney string
-			PrizeGrades                               []struct {
+		State   *int
+		Message string
+		Result  []struct {
+			Name, Code, Date, Red, Blue, FyjCount, FyjMoney string
+			PrizeGrades                                     []struct {
 				Type               int
 				TypeNum, TypeMoney string
 			}
@@ -106,16 +222,21 @@ func parseWelfareDraw(body []byte, issue string) (*model.OfficialDraw, error) {
 	if err := json.Unmarshal(body, &response); err != nil {
 		return nil, err
 	}
+	if response.State != nil && *response.State == 1 && strings.Contains(response.Message, "没有查到数据") {
+		return nil, errNoOfficialIssue
+	}
 	if response.State == nil || *response.State != 0 {
 		return nil, fmt.Errorf("福彩查询失败")
 	}
+	page := officialPage{}
 	for _, item := range response.Result {
-		if item.Name != "双色球" || item.Code != issue {
+		if item.Name != "双色球" || !validOfficialIssue(item.Code) {
 			continue
 		}
 		red, blue := officialNumbers(item.Red), officialNumbers(item.Blue)
 		if len(blue) != 1 || !isValidSSQEntry(red, blue[0]) {
-			return nil, fmt.Errorf("福彩开奖号码无效")
+			page[item.Code] = officialEntry{}
+			continue
 		}
 		draw := newOfficialDraw("中国福彩网", red, blue)
 		for _, grade := range item.PrizeGrades {
@@ -126,18 +247,18 @@ func parseWelfareDraw(body []byte, issue string) (*model.OfficialDraw, error) {
 		if parseFloat(item.FyjMoney) > 0 {
 			addOfficialPrize(draw, "福运奖", item.FyjCount, item.FyjMoney)
 		}
-		return draw, nil
+		page[item.Code] = officialEntry{date: officialDate(item.Date), draw: draw}
 	}
-	return nil, fmt.Errorf("福彩未返回指定期号")
+	return page, nil
 }
 
-func parseSportsDraw(body []byte, issue string) (*model.OfficialDraw, error) {
+func parseSportsPage(body []byte) (officialPage, error) {
 	var response struct {
 		Success bool
 		Value   struct {
 			List []struct {
-				LotteryGameNum, LotteryDrawNum, LotteryDrawResult string
-				PrizeLevelList                                    []struct {
+				LotteryGameNum, LotteryDrawNum, LotteryDrawTime, LotteryDrawResult string
+				PrizeLevelList                                                     []struct {
 					AwardType                           int
 					PrizeLevel, StakeCount, StakeAmount string
 				}
@@ -150,13 +271,16 @@ func parseSportsDraw(body []byte, issue string) (*model.OfficialDraw, error) {
 	if !response.Success {
 		return nil, fmt.Errorf("体彩查询失败")
 	}
+	page := officialPage{}
 	for _, item := range response.Value.List {
-		if item.LotteryGameNum != "85" || normalizeIssueByCode("dlt", item.LotteryDrawNum) != issue {
+		issue := normalizeIssueByCode("dlt", item.LotteryDrawNum)
+		if item.LotteryGameNum != "85" || !validOfficialIssue(issue) {
 			continue
 		}
 		balls := officialNumbers(item.LotteryDrawResult)
 		if len(balls) != 7 || !isValidDLTEntry(balls[:5], balls[5:]) {
-			return nil, fmt.Errorf("体彩开奖号码无效")
+			page[issue] = officialEntry{}
+			continue
 		}
 		draw := newOfficialDraw("中国体彩网", balls[:5], balls[5:])
 		for _, grade := range item.PrizeLevelList {
@@ -165,7 +289,7 @@ func parseSportsDraw(body []byte, issue string) (*model.OfficialDraw, error) {
 				addOfficialPrize(draw, grade.PrizeLevel, grade.StakeCount, grade.StakeAmount)
 			}
 		}
-		return draw, nil
+		page[issue] = officialEntry{date: officialDate(item.LotteryDrawTime), draw: draw}
 	}
-	return nil, fmt.Errorf("体彩未返回指定期号")
+	return page, nil
 }

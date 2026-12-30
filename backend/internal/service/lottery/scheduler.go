@@ -20,6 +20,9 @@ func startSyncLoop(ctx context.Context) {
 		code := definition.Code
 		if definition.Enabled && definition.Sync.Enabled && definition.Sync.Cron != "" {
 			_, err := scheduler.AddFunc(definition.Sync.Cron, func() {
+				if marketClosed(time.Now()) {
+					return
+				}
 				result, syncErr := SyncLatestDraw(ctx, code, "")
 				if syncErr != nil {
 					logger.Error("定时同步 %s 失败: %v", code, syncErr)
@@ -106,7 +109,9 @@ func scheduledOfficialJobs() map[string]string {
 func registerOfficialJobs(ctx context.Context, scheduler *cron.Cron) {
 	for code, schedule := range scheduledOfficialJobs() {
 		_, err := scheduler.AddFunc(schedule, func() {
-			if err := verifyScheduledDraw(ctx, code, time.Now()); err != nil {
+			now := time.Now()
+			refreshMarketClosures(ctx, now)
+			if err := verifyScheduledDraw(ctx, code, now); err != nil {
 				logger.Warn("定时核对 %s 开奖失败: %v", code, err)
 			}
 		})

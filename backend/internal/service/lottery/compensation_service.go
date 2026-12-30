@@ -50,6 +50,17 @@ func compensateDefinitionDrawPrize(ctx context.Context, definition Definition, t
 	if err != nil || !shouldCheck {
 		return err
 	}
+	// 已入库的实际期号优先于日历推算，避免休市后补查另一期。
+	start := normalizeDateOnly(targetDate)
+	var existing model.DrawResult
+	lookup := db.DB.Select("lottery_code", "issue", "raw_payload").Where("lottery_code = ? AND draw_date >= ? AND draw_date < ?", definition.Code, start, start.AddDate(0, 0, 1)).
+		Order("updated_at DESC").Limit(1).Find(&existing)
+	if lookup.Error != nil {
+		return lookup.Error
+	}
+	if lookup.RowsAffected > 0 {
+		issue = resolveValue(providerIssue(existing), existing.Issue)
+	}
 	if hasDrawPrizeDetails(definition.Code, issue) {
 		return nil
 	}

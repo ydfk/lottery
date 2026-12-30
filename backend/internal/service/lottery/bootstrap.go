@@ -8,6 +8,9 @@ import (
 )
 
 func Bootstrap() error {
+	if err := loadMarketClosures(); err != nil {
+		return err
+	}
 	if err := SeedLotteryTypes(); err != nil {
 		return err
 	}

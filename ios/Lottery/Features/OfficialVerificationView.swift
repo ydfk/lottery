@@ -46,23 +46,48 @@ struct VerificationLabel: View {
     let status: VerificationStatus?
     var ticket: OfficialTicket?
     var settlement: SettlementInfo?
+    var compact = false
+
+    private var warning: Bool { ticket?.different == true || status == .mismatch }
+
+    private var shortTitle: String {
+        if settlement?.changed == true { return "公告更新" }
+        if warning { return "有差异" }
+        if settlement != nil { return "官方结算" }
+        switch status ?? .pending {
+        case .pending: return "待核对"
+        case .matched: return "已核对"
+        case .partial: return "待补全"
+        case .unavailable: return "待重试"
+        case .mismatch: return "有差异"
+        }
+    }
 
     var body: some View {
-        let differs = ticket?.different == true
-        let warning = differs || status == .mismatch
-        let title = differs ? "中奖结果有差异" : (status ?? .pending).title
-        Label(
-            settlement == nil ? title : title + (settlement?.changed == true ? " · 公告已更新" : " · 已按官方结算"),
-            systemImage: warning ? "exclamationmark.triangle.fill" : status == .matched ? "checkmark.seal" : "clock"
-        )
-        .font(.caption.weight(.semibold))
-        .foregroundStyle(warning ? Color.red : status == .matched ? LotteryPalette.jade : Color.secondary)
+        let title = ticket?.different == true ? "中奖结果有差异" : (status ?? .pending).title
+        let fullTitle = settlement == nil ? title : title + (settlement?.changed == true ? " · 公告已更新" : " · 已按官方结算")
+        let icon = warning ? "exclamationmark.triangle.fill" : status == .matched ? "checkmark.seal.fill" : "clock"
+        let tint: Color = warning ? .red : settlement?.changed == true ? .orange : status == .matched ? LotteryPalette.jade : .secondary
+
+        HStack(spacing: 3) {
+            Image(systemName: icon)
+            Text(compact ? shortTitle : fullTitle)
+                .lineLimit(compact ? 1 : nil)
+        }
+        .font(compact ? .caption2.weight(.semibold) : .caption.weight(.semibold))
+        .foregroundStyle(tint)
+        .padding(.horizontal, compact ? 6 : 0)
+        .padding(.vertical, compact ? 4 : 0)
+        .background(tint.opacity(compact ? 0.09 : 0), in: .capsule)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("官方核对，\(fullTitle)")
     }
 }
 
 struct OfficialVerificationView: View {
     let status: VerificationStatus?
     let official: OfficialDraw?
+    var verificationMessage: String?
     var ticket: OfficialTicket?
     var settlement: SettlementInfo?
 
@@ -75,6 +100,9 @@ struct OfficialVerificationView: View {
     var body: some View {
         Section {
             VerificationLabel(status: status, ticket: ticket, settlement: settlement)
+            if let verificationMessage {
+                Text(verificationMessage).font(.callout).foregroundStyle(.orange)
+            }
             if let official {
                 if official.refreshFailed {
                     Text("本次查询失败，仍显示上次核对结果。").foregroundStyle(.orange)

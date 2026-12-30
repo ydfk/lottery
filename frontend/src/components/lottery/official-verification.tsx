@@ -99,6 +99,9 @@ export function VerificationDetails({
         <VerificationBadge result={result} />
         {action}
       </div>
+      {result.verificationMessage && (
+        <p role="alert" className="text-amber-800">{result.verificationMessage}</p>
+      )}
       {official && (
         <>
           {official.refreshFailed && (

@@ -13,24 +13,25 @@ import (
 )
 
 type DrawHistoryItem struct {
-	Settlement         *SettlementInfo     `json:"settlement,omitempty"`
-	VerificationStatus string              `json:"verificationStatus,omitempty"`
-	Official           *model.OfficialDraw `json:"official,omitempty"`
-	Id                 uuid.UUID           `json:"id"`
-	CreatedAt          time.Time           `json:"createdAt"`
-	UpdatedAt          time.Time           `json:"updatedAt"`
-	LotteryCode        string              `json:"lotteryCode"`
-	Issue              string              `json:"issue"`
-	DrawDate           time.Time           `json:"drawDate"`
-	RedNumbers         string              `json:"redNumbers"`
-	BlueNumbers        string              `json:"blueNumbers"`
-	SaleAmount         float64             `json:"saleAmount"`
-	PrizePoolAmount    float64             `json:"prizePoolAmount"`
-	FirstPrizeAmount   float64             `json:"firstPrizeAmount"`
-	SecondPrizeAmount  float64             `json:"secondPrizeAmount"`
-	Source             string              `json:"source"`
-	RawPayload         string              `json:"rawPayload"`
-	PrizeDetails       []DrawPrizeItem     `json:"prizeDetails"`
+	Settlement          *SettlementInfo     `json:"settlement,omitempty"`
+	VerificationMessage string              `json:"verificationMessage,omitempty"`
+	VerificationStatus  string              `json:"verificationStatus,omitempty"`
+	Official            *model.OfficialDraw `json:"official,omitempty"`
+	Id                  uuid.UUID           `json:"id"`
+	CreatedAt           time.Time           `json:"createdAt"`
+	UpdatedAt           time.Time           `json:"updatedAt"`
+	LotteryCode         string              `json:"lotteryCode"`
+	Issue               string              `json:"issue"`
+	DrawDate            time.Time           `json:"drawDate"`
+	RedNumbers          string              `json:"redNumbers"`
+	BlueNumbers         string              `json:"blueNumbers"`
+	SaleAmount          float64             `json:"saleAmount"`
+	PrizePoolAmount     float64             `json:"prizePoolAmount"`
+	FirstPrizeAmount    float64             `json:"firstPrizeAmount"`
+	SecondPrizeAmount   float64             `json:"secondPrizeAmount"`
+	Source              string              `json:"source"`
+	RawPayload          string              `json:"rawPayload"`
+	PrizeDetails        []DrawPrizeItem     `json:"prizeDetails"`
 }
 
 type DrawPrizeItem struct {
@@ -162,21 +163,22 @@ func applyDrawSort(query *gorm.DB, sort string) *gorm.DB {
 
 func buildDrawHistoryItem(draw model.DrawResult) DrawHistoryItem {
 	item := DrawHistoryItem{
-		VerificationStatus: draw.VerificationStatus,
-		Official:           draw.Official,
-		Id:                 draw.Id,
-		CreatedAt:          draw.CreatedAt,
-		UpdatedAt:          draw.UpdatedAt,
-		LotteryCode:        draw.LotteryCode,
-		Issue:              draw.Issue,
-		DrawDate:           draw.DrawDate,
-		RedNumbers:         draw.RedNumbers,
-		BlueNumbers:        draw.BlueNumbers,
-		SaleAmount:         draw.SaleAmount,
-		PrizePoolAmount:    draw.PrizePoolAmount,
-		Source:             draw.Source,
-		RawPayload:         draw.RawPayload,
-		PrizeDetails:       make([]DrawPrizeItem, 0, len(draw.PrizeDetails)),
+		VerificationMessage: draw.VerificationMessage,
+		VerificationStatus:  draw.VerificationStatus,
+		Official:            draw.Official,
+		Id:                  draw.Id,
+		CreatedAt:           draw.CreatedAt,
+		UpdatedAt:           draw.UpdatedAt,
+		LotteryCode:         draw.LotteryCode,
+		Issue:               draw.Issue,
+		DrawDate:            draw.DrawDate,
+		RedNumbers:          draw.RedNumbers,
+		BlueNumbers:         draw.BlueNumbers,
+		SaleAmount:          draw.SaleAmount,
+		PrizePoolAmount:     draw.PrizePoolAmount,
+		Source:              draw.Source,
+		RawPayload:          draw.RawPayload,
+		PrizeDetails:        make([]DrawPrizeItem, 0, len(draw.PrizeDetails)),
 	}
 
 	for _, prize := range draw.PrizeDetails {

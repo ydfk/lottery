@@ -32,6 +32,7 @@ type IssueSettlement struct {
 }
 
 type DrawResult struct {
+	VerificationMessage string        `gorm:"size:256" json:"verificationMessage,omitempty"`
 	VerificationStatus  string        `gorm:"size:16;index" json:"verificationStatus,omitempty"`
 	Official            *OfficialDraw `gorm:"serializer:json;type:text" json:"official,omitempty"`
 	VerificationAttempt *time.Time    `json:"-"`
