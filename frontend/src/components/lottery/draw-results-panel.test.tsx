@@ -237,7 +237,7 @@ test("官方结算需要确认，采用后可恢复接口结算", async () => {
       source: "official",
       checkedAt: official.checkedAt,
     });
-    expect(await screen.findByText(/当前按官方结算/)).toBeInTheDocument();
+    expect(await screen.findByText(/统计已采用官方结果/)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "恢复接口结算" }));
     expect(onSettle).toHaveBeenLastCalledWith(draw.id, { source: "jisuapi" });
     expect(await screen.findByRole("button", { name: "以官方为准" })).toBeEnabled();
@@ -256,7 +256,9 @@ test("待核对列表可直接核对，并可按筛选条件批量核对未加�
   const response = (data: unknown) => new Response(JSON.stringify({ flag: true, data }));
   const request = vi.fn().mockImplementation(async (url: string) => url.includes("verification-batches")
     ? response([{ ids: [draw.id, "unloaded"] }])
-    : response({ won: 1, notWon: 0, matched: 1, mismatch: 1, applied: 1, corrected: 1, notApplied: 0, skipped: 0, partial: 0, unavailable: 0 }));
+    : response({ winningConflicts: 1, conflicts: [{ lotteryCode: "ssq", issue: "2026080",
+        trial: { jisu: { isWinning: false, prizeAmount: 0 }, isWinning: true, different: true, prizeAmount: 15 } }],
+        won: 1, notWon: 0, matched: 1, mismatch: 1, applied: 1, corrected: 1, notApplied: 0, skipped: 0, partial: 0, unavailable: 0 }));
   vi.stubGlobal("fetch", request);
   try {
     render(
@@ -290,7 +292,8 @@ test("待核对列表可直接核对，并可按筛选条件批量核对未加�
     expect(confirm).not.toHaveBeenCalled();
     expect(request.mock.calls[0][0]).toContain("lotteryCode=ssq");
     expect(request.mock.calls[0][0]).toContain("verificationStatus=pending");
-    expect(await screen.findByText(/已完成 2 \/ 2 期 · 已中奖 1 期 · 未中奖 0 期.*更正期号 1 期/)).toBeInTheDocument();
+    expect(await screen.findByText(/已完成 2 \/ 2 期.*官方已中奖 1 期 · 未中奖 0 期.*更正期号 1 期/)).toBeInTheDocument();
+    expect(screen.getByText(/2026080 · 中奖不一致 · 极速未中奖 \/ 官方中奖 ¥ 15.00/)).toBeVisible();
     expect(request).toHaveBeenCalledTimes(2);
     expect(request.mock.calls[1][1].body).toBe(JSON.stringify({ ids: [draw.id, "unloaded"], applyOfficial: true }));
     expect(refresh).toHaveBeenCalledOnce();

@@ -442,7 +442,7 @@ func buildTicketDetail(tx *gorm.DB, ticket model.Ticket) (*TicketDetail, error) 
 		detail.VerificationStatus = draw.VerificationStatus
 		detail.Official = draw.Official
 		if draw.Official != nil && !draw.Official.RefreshFailed && draw.Official.CorrectedIssue == "" {
-			detail.OfficialTicket = compareTicket(ticket, draw.Official)
+			detail.OfficialTicket = compareTicket(ticket, draw.Official, jisuSnapshot(*draw))
 		}
 		selected, err := selectedOfficial(tx, ticket.UserID, ticket.LotteryCode, ticket.Issue)
 		if err != nil {
@@ -491,7 +491,7 @@ func findSettlementDraw(code string, issue string) (*model.DrawResult, error) {
 
 func findTicketDisplayDraw(tx *gorm.DB, code string, issue string) (*model.DrawResult, error) {
 	draws := make([]model.DrawResult, 0)
-	if err := tx.Select("id", "issue", "draw_date", "red_numbers", "blue_numbers", "verification_status", "verification_message", "official").
+	if err := tx.Preload("PrizeDetails").Select("id", "source", "issue", "draw_date", "red_numbers", "blue_numbers", "verification_status", "verification_message", "official").
 		Where("lottery_code = ? AND issue IN ?", code, issueAliases(code, issue)).
 		Order("created_at desc").
 		Order("issue desc").

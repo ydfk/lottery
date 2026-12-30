@@ -108,7 +108,7 @@ func TestTicketPreviewOwnerAndNoWrites(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result := DrawHistoryItem{LotteryCode: "ssq", Issue: ticket.Issue, Official: official}
+	result := DrawHistoryItem{LotteryCode: "ssq", Issue: ticket.Issue, Official: official, jisu: &model.OfficialDraw{RedNumbers: "01,02,03,04,05,06", BlueNumbers: "07"}}
 	if err := AttachTicketPreview(uuid.NewString(), ticket.Id, &result); err == nil || result.OfficialTicket != nil {
 		t.Fatal("泄漏其他账号试算")
 	}

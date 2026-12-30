@@ -214,7 +214,7 @@ func TestOfficialOutcomeIndependentOfPrizeTable(t *testing.T) {
 		t.Fatal("奖级不全时仍能确认未中奖", result)
 	}
 	buy("03")
-	if result := check(); result == nil || !result.Different || !result.IsWinning || result.PrizeAmount != nil {
+	if result := check(); result == nil || result.Different || !result.IsWinning || result.Jisu == nil || !result.Jisu.IsWinning || result.PrizeAmount != nil {
 		t.Fatal("已命中不能因为缺奖金而显示未中奖或零元", result)
 	}
 	stubOfficialPage(t, func(*http.Request) string {

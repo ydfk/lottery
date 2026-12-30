@@ -81,7 +81,7 @@ func PlanVerificationBatches(c *fiber.Ctx) error {
 	return response.Success(c, batches)
 }
 
-// @Summary 批量核对同一彩种最多 30 期，跳过冲突并汇总官方复算的中奖、未中奖和奖金待确认期数
+// @Summary 批量核对同一彩种最多 30 期，汇总极速与官方的中奖和金额差异，单期并发更新时跳过
 // @Tags lottery
 // @Accept json
 // @Produce json

@@ -56,12 +56,13 @@ func TestOfficialTicket(t *testing.T) {
 		t.Fatalf("解析体彩公告: %v", err)
 	}
 	ticket := model.Ticket{LotteryCode: "dlt", Issue: "26060", Status: TicketStatusNotWon, Entries: []model.TicketEntry{{RedNumbers: draw.RedNumbers, BlueNumbers: draw.BlueNumbers, IsAdditional: true, Multiple: 2}}}
-	result := compareTicket(ticket, draw)
+	jisu := &model.OfficialDraw{RedNumbers: "01,02,03,04,05", BlueNumbers: "07,08"}
+	result := compareTicket(ticket, draw, jisu)
 	if !result.Different || *result.PrizeAmount != 2*(2645502+2116402) {
 		t.Fatalf("追加奖金错误 %+v", result)
 	}
 	delete(draw.Prizes, "一等奖(追加)")
-	if compareTicket(ticket, draw).PrizeAmount != nil {
+	if compareTicket(ticket, draw, jisu).PrizeAmount != nil {
 		t.Fatal("缺失追加奖金应待确认")
 	}
 	draw, err = parseWelfareDraw([]byte(welfareFixture), "2026060")
@@ -69,7 +70,8 @@ func TestOfficialTicket(t *testing.T) {
 		t.Fatal(err)
 	}
 	ticket = model.Ticket{LotteryCode: "ssq", Status: TicketStatusNotWon, Entries: []model.TicketEntry{{RedNumbers: "01,02,03,07,09,10", BlueNumbers: "12", Multiple: 3}}}
-	if result = compareTicket(ticket, draw); !result.Different || *result.PrizeAmount != 15 {
+	jisu = &model.OfficialDraw{RedNumbers: draw.RedNumbers, BlueNumbers: draw.BlueNumbers}
+	if result = compareTicket(ticket, draw, jisu); !result.Different || *result.PrizeAmount != 15 {
 		t.Fatal("未识别当期福运奖")
 	}
 }

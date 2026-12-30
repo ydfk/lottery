@@ -28,7 +28,7 @@ const ticket: Ticket = {
   entries: [],
   verificationStatus: "mismatch",
   official,
-  officialTicket: { different: true, isWinning: true, prizeAmount: 10, prizeNames: ["六等奖"] },
+  officialTicket: { jisu: { isWinning: false, prizeAmount: 0 }, different: true, isWinning: true, prizeAmount: 10, prizeNames: ["六等奖"] },
 };
 
 test("票据详情展示复算金额，按开奖 ID 结算且携带当前票据 ID", async () => {
@@ -57,7 +57,7 @@ test("补全后显示官方来源，按奖级顺序展示明细", () => {
     prizes: { 一等奖: prize, 三等奖: prize, 二等奖: prize },
   };
   render(<VerificationDetails result={{ ...ticket, verificationStatus: "matched", officialTicket: undefined, official: completed }} />);
-  expect(screen.getByText("官方已补全")).toBeVisible();
+  expect(screen.getByText("开奖号码一致")).toBeVisible();
   expect(screen.queryByText("奖级待补全")).not.toBeInTheDocument();
   expect(screen.getAllByText(/^[一二三]等奖$/).map((node) => node.textContent)).toEqual(["一等奖", "二等奖", "三等奖"]);
 });
@@ -66,19 +66,19 @@ test("双方都未中奖时折叠奖级差异，命中或号码不同则仍然�
   const result = {
     ...ticket,
     official: { ...official, prizeOnlyDifference: true, differences: ["接口缺少奖级：一等奖"] },
-    officialTicket: { different: false, isWinning: false, prizeAmount: 0, prizeNames: [] },
+    officialTicket: { jisu: { isWinning: false, prizeAmount: 0 }, different: false, isWinning: false, prizeAmount: 0, prizeNames: [] },
   };
   render(<VerificationDetails result={result} />);
-  expect(screen.getByText("官方已核实")).toBeVisible();
+  expect(screen.getByText("一致 · 均未中奖")).toBeVisible();
   expect(screen.getByText(/按官方数据复算 · 未中奖/)).toBeVisible();
   expect(screen.getByText(/接口缺少奖级/)).not.toBeVisible();
   expect(hasOutcomeConflict(result)).toBe(false);
   expect(hasOutcomeConflict({ ...result, official })).toBe(true);
-  expect(verificationText(ticket)).toContain("官方中奖 · ¥ 10.00 · 有差异");
+  expect(verificationText(ticket)).toContain("中奖不一致 · 极速未中奖 / 官方中奖 ¥ 10.00");
   expect(verificationText({ ...result, verificationStatus: "partial", officialTicket: undefined,
     myResult: { ticketCount: 1, wonCount: 0, pendingCount: 0, prizeAmount: 0,
       official: { isWinning: true, different: true, prizeNames: ["六等奖"] } },
-  })).toContain("官方中奖 · 奖金待确认");
+  })).toContain("官方中奖，奖金待确认");
 });
 
 test("刷新失败时保留恢复入口并阻止采用失效公告", () => {
@@ -188,4 +188,19 @@ test("错期显示双方期号，取消不改号，确认时携带公告时间�
   } finally {
     confirm.mockRestore();
   }
+});
+
+test("已经采用官方结果的票据仍优先展示两方中奖差异", () => {
+  const settled = { ...ticket, settlement: { ...official, changed: false } };
+  render(<VerificationDetails result={settled} />);
+  expect(screen.getByText("中奖不一致 · 极速未中奖 / 官方中奖 ¥ 10.00")).toBeVisible();
+  expect(screen.getByText(/统计已采用官方结果/)).toBeVisible();
+  const verified = { ...settled, verificationStatus: "matched" as const };
+  const trial = { ...ticket.officialTicket!, jisu: { isWinning: true, prizeAmount: 15 } };
+  expect(verificationText({ ...verified, officialTicket: { ...trial, amountDifferent: true } }))
+    .toBe("金额不一致 · 极速中奖 ¥ 15.00 / 官方中奖 ¥ 10.00");
+  expect(verificationText({ ...verified, officialTicket: { ...trial, different: false, prizeAmount: 15 } }))
+    .toBe("一致 · 均中奖 ¥ 15.00");
+  expect(verificationText({ ...verified, officialTicket: { ...trial, different: false, jisu: { isWinning: true } } }))
+    .toContain("极速中奖，奖金待确认 / 官方中奖 ¥ 10.00");
 });

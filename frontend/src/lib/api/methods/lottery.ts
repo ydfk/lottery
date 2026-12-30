@@ -4,7 +4,7 @@ import type {
   DrawResult,
   DrawResultFilters,
   DrawResultPage,
-  VerificationCounts,
+  VerificationBatchResult,
   SettlementRequest,
   SettlementResult,
   ParsedEntry,
@@ -58,7 +58,7 @@ export function planVerificationBatches(filters: DrawResultFilters) {
 }
 
 export function verifyDrawBatch(ids: string[]) {
-  return apiPost<VerificationCounts>("/api/lotteries/draws/verify-batch", { ids, applyOfficial: true });
+  return apiPost<VerificationBatchResult>("/api/lotteries/draws/verify-batch", { ids, applyOfficial: true });
 }
 
 export function settleDraw(id: string, request: SettlementRequest) {

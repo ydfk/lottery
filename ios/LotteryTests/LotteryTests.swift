@@ -38,11 +38,25 @@ struct LotteryTests {
 
     @Test("缺少奖级时优先显示官方复算结果")
     func officialOutcomeLabels() {
-        let lost = OfficialTicket(isWinning: false, prizeAmount: 0, different: false, prizeNames: [])
-        let won = OfficialTicket(isWinning: true, prizeAmount: nil, different: true, prizeNames: ["六等奖"])
-        #expect(VerificationLabel(status: .partial, ticket: lost).shortTitle == "官方已核实")
-        #expect(VerificationLabel(status: .partial, ticket: won).shortTitle == "官方中奖 奖金待确认")
+        let lost = OfficialTicket(jisu: .init(isWinning: false, prizeAmount: 0), isWinning: false, prizeAmount: 0, different: false, prizeNames: [])
+        let won = OfficialTicket(jisu: .init(isWinning: false, prizeAmount: 0), isWinning: true, prizeAmount: nil, different: true, prizeNames: ["六等奖"])
+        #expect(VerificationLabel(status: .partial, ticket: lost).shortTitle == "一致 · 均未中奖")
+        #expect(VerificationLabel(status: .partial, ticket: won).shortTitle == "中奖不一致 · 极速未中奖 / 官方中奖 奖金待确认")
         #expect(VerificationLabel(status: .partial).shortTitle == "号码一致")
+    }
+
+    @Test("按官方入账后保留极速和官方的原始判奖差异")
+    func comparisonAfterSettlement() {
+        let saved = SettlementInfo(checkedAt: "", redNumbers: "", blueNumbers: "", changed: false)
+        let trial = OfficialTicket(jisu: .init(isWinning: true, prizeAmount: 5), winningDifferent: true,
+                                   isWinning: false, prizeAmount: 0, different: true, prizeNames: [])
+        let label = VerificationLabel(status: .mismatch, ticket: trial, settlement: saved, compact: true)
+        #expect(label.shortTitle.hasPrefix("中奖不一致 · 极速中奖"))
+        #expect(label.shortTitle.hasSuffix("官方未中奖"))
+        let amount = OfficialTicket(jisu: .init(isWinning: true, prizeAmount: 5), amountDifferent: true,
+                                    isWinning: true, prizeAmount: 10, different: true, prizeNames: ["六等奖"])
+        #expect(amount.comparison.hasPrefix("金额不一致"))
+        #expect(amount.comparison.contains("5") && amount.comparison.contains("10"))
     }
 
     @Test("当期中奖结果区分未购票、待判奖和未中奖")

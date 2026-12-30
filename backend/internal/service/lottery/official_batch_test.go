@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -142,7 +143,7 @@ func TestBatchUsesOneRequestAndNeverSubstitutesNearbyIssue(t *testing.T) {
 		return strings.Replace(welfareFixture, `"result":[`, `"result":[{"name":"双色球","code":"2026061","red":"01,02,03,04,05,06","blue":"07"},`, 1)
 	})
 	counts, err := VerifyDrawBatch(t.Context(), plan[0], "")
-	if err != nil || calls != 1 || *counts != (VerificationCounts{Partial: 1, Mismatch: 1, Unavailable: 1, Skipped: 1}) {
+	if err != nil || calls != 1 || !reflect.DeepEqual(*counts, VerificationCounts{Partial: 1, Mismatch: 1, Unavailable: 1, Skipped: 1}) {
 		t.Fatalf("批量统计错误 %+v %v", counts, err)
 	}
 	absent, err := findSettlementDraw("ssq", "2026059")

@@ -7,52 +7,76 @@ import (
 	model "go-fiber-starter/internal/model/lottery"
 )
 
-type OfficialTicket struct {
+type JisuTicket struct {
 	IsWinning   bool     `json:"isWinning"`
 	PrizeAmount *float64 `json:"prizeAmount,omitempty"`
-	Different   bool     `json:"different"`
-	PrizeNames  []string `json:"prizeNames"`
 }
 
-// 仅在读取当前用户的票据时复算，不改写中奖记录、统计和原始接口数据。
-func compareTicket(ticket model.Ticket, official *model.OfficialDraw) *OfficialTicket {
-	if official == nil || len(ticket.Entries) == 0 || ticket.Status == TicketStatusPending {
+type OfficialTicket struct {
+	IsWinning        bool        `json:"isWinning"`
+	PrizeAmount      *float64    `json:"prizeAmount,omitempty"`
+	Different        bool        `json:"different"`
+	WinningDifferent bool        `json:"winningDifferent,omitempty"`
+	AmountDifferent  bool        `json:"amountDifferent,omitempty"`
+	PrizeNames       []string    `json:"prizeNames"`
+	Jisu             *JisuTicket `json:"jisu,omitempty"`
+}
+
+// 两份公告使用相同期次的规则判奖。极速快照只读取原始号码、奖级，不能混入官方补全值或用户选定的结算结果。
+func jisuSnapshot(draw model.DrawResult) *model.OfficialDraw {
+	if draw.Source == "official" || draw.RedNumbers == "" || draw.BlueNumbers == "" {
+		return nil
+	}
+	snapshot := &model.OfficialDraw{RedNumbers: draw.RedNumbers, BlueNumbers: draw.BlueNumbers, Prizes: make(map[string]model.OfficialPrize)}
+	for _, prize := range draw.PrizeDetails {
+		snapshot.Prizes[officialPrizeName(prize.PrizeName)] = model.OfficialPrize{SingleBonus: prize.SingleBonus, WinnerCount: prize.WinnerCount}
+	}
+	return snapshot
+}
+
+func compareTicket(ticket model.Ticket, official, jisu *model.OfficialDraw) *OfficialTicket {
+	if official == nil || official.RefreshFailed || official.CorrectedIssue != "" || len(ticket.Entries) == 0 || ticket.Status == TicketStatusPending {
 		return nil
 	}
 	issue := normalizeIssueByCode(ticket.LotteryCode, ticket.Issue)
 	if ticket.LotteryCode == "dlt" && issue < "2019019" {
 		return nil
 	}
-	result := &OfficialTicket{PrizeNames: []string{}}
-	total := 0.0
-	complete := true
+	result := &OfficialTicket{PrizeNames: []string{}, PrizeAmount: new(float64)}
+	if jisu != nil {
+		result.Jisu = &JisuTicket{PrizeAmount: new(float64)}
+	}
 	for _, entry := range ticket.Entries {
+		multiple := float64(max(1, entry.Multiple))
 		prize, known := judgeOfficial(ticket.LotteryCode, issue, entry.RedNumbers, entry.BlueNumbers, entry.IsAdditional, official)
-		if prize.IsWinning != entry.IsWinning || (prize.IsWinning && prize.PrizeName != entry.PrizeName) {
-			result.Different = true
+		if prize.IsWinning {
+			result.IsWinning = true
+			result.PrizeNames = append(result.PrizeNames, prize.PrizeName)
 		}
-		if !prize.IsWinning {
+		addPrizeAmount(&result.PrizeAmount, prize.PrizeAmount*multiple, known)
+		if jisu == nil {
 			continue
 		}
-		result.IsWinning = true
-		result.PrizeNames = append(result.PrizeNames, prize.PrizeName)
-		amount := prize.PrizeAmount * float64(max(1, entry.Multiple))
-		complete = complete && known
-		if known && math.Abs(amount-entry.PrizeAmount) >= 0.005 {
-			result.Different = true
+		raw, rawKnown := judgeOfficial(ticket.LotteryCode, issue, entry.RedNumbers, entry.BlueNumbers, entry.IsAdditional, jisu)
+		result.Jisu.IsWinning = result.Jisu.IsWinning || raw.IsWinning
+		addPrizeAmount(&result.Jisu.PrizeAmount, raw.PrizeAmount*multiple, rawKnown)
+		// 逐注比较，避免同一期不同注的差额相互抵消。单方缺失奖金时不能认定为零元或金额冲突。
+		if raw.IsWinning != prize.IsWinning {
+			result.WinningDifferent = true
+		} else if known && rawKnown && math.Abs(raw.PrizeAmount-prize.PrizeAmount)*multiple >= 0.005 {
+			result.AmountDifferent = true
 		}
-		total += amount
-	}
-	if complete {
-		result.PrizeAmount = &total
-		if math.Abs(total-ticket.PrizeAmount) >= 0.005 {
-			result.Different = true
-		}
-	}
-	if (ticket.Status == TicketStatusWon) != result.IsWinning {
-		result.Different = true
+		result.Different = result.Different || result.WinningDifferent || result.AmountDifferent || raw.PrizeName != prize.PrizeName
 	}
 	return result
+}
+
+func addPrizeAmount(total **float64, amount float64, known bool) {
+	if !known {
+		*total = nil
+	} else if *total != nil {
+		**total += amount
+	}
 }
 
 // 预览和实际结算共用同一套奖级规则。第二个返回值表示命中奖金是否已公布。

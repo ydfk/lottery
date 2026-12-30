@@ -33,9 +33,7 @@ export function confirmOfficialResult(result: DrawResult | Ticket) {
     ? `${official.correctionDate} 官方为第 ${official.correctedIssue} 期。确认更正对应票据和推荐的期号，并按官方公告重算奖金和统计？`
     : "是否采用官方结果，重算此账号本期全部票据和推荐，并更新中奖统计？";
   const trial = officialTrial(result);
-  const amount = trial?.different
-    ? [trial.isWinning ? `按官方复算，中奖金额 ${trial.prizeAmount == null ? "待公布" : "¥" + trial.prizeAmount.toFixed(2)}` : "按官方复算，未中奖"]
-    : [];
+  const amount = trial ? [comparisonText(trial)] : [];
   return window.confirm([heading, ...amount, ...official.differences.slice(0, 3), correction].join("\n"));
 }
 
@@ -53,25 +51,43 @@ export function hasOutcomeConflict(result: VerificationResult) {
   return result.verificationStatus === "mismatch";
 }
 
-export function verificationText(result: VerificationResult, compact = false) {
+type Trial = NonNullable<OfficialVerification["officialTicket"]>;
+
+function sourceResult(value: Pick<Trial, "isWinning" | "prizeAmount">) {
+  if (!value.isWinning) return "未中奖";
+  return value.prizeAmount == null ? "中奖，奖金待确认" : "中奖 ¥ " + value.prizeAmount.toFixed(2);
+}
+
+export function comparisonText(trial: Trial) {
+  const { jisu } = trial;
+  const official = "官方" + sourceResult(trial);
+  if (!jisu) return official + (trial.different ? " · 有差异" : " · 缺极速对照");
+  const both = "极速" + sourceResult(jisu) + " / " + official;
+  if (jisu.isWinning !== trial.isWinning) return "中奖不一致 · " + both;
+  if (trial.winningDifferent) return "命中注不同 · " + both;
+  if (!trial.isWinning) return "一致 · 均未中奖";
+  if (trial.amountDifferent) return "金额不一致 · " + both;
+  if (trial.different) return "奖级不一致 · " + both;
+  if (jisu.prizeAmount == null || trial.prizeAmount == null) return "中奖一致 · " + both;
+  return "一致 · 均" + sourceResult(trial);
+}
+
+export function verificationText(result: VerificationResult) {
   const { official, settlement, verificationStatus: status = "pending" } = result;
   if (official?.refreshFailed) return "核对失败，请重试";
   if (official?.correctedIssue) return "期号有差异";
   const trial = officialTrial(result);
   if (trial) {
-    const amount = trial.prizeAmount == null ? "奖金待确认" : "¥ " + trial.prizeAmount.toFixed(2);
-    const outcome = trial.isWinning ? "官方中奖 · " + amount : "官方未中奖";
-    if (trial.different) return outcome + " · 有差异";
+    const outcome = comparisonText(trial);
     if (settlement?.changed) return outcome + " · 公告已更新";
-    if (trial.isWinning && trial.prizeAmount == null) return outcome;
-    if (hasOutcomeConflict(result) && !settlement) return outcome + " · 开奖有差异";
-    if (compact) return settlement ? "已按官方结算" : "官方已核实";
-    return outcome + (settlement ? " · 已结算" : " · 结果一致");
+    if (!trial.different && status === "mismatch" && !official?.prizeOnlyDifference) {
+      return "判奖" + outcome + " · 开奖数据不同";
+    }
+    return outcome;
   }
   if (settlement?.changed) return "公告已更新";
-  if (settlement) return "已按官方结算";
   if (status === "partial") return "号码一致";
-  if (status === "matched" && official?.supplementedPrizes?.length) return "官方已补全";
+  if (status === "matched") return "开奖号码一致";
   return verificationLabels[status];
 }
 
@@ -79,20 +95,19 @@ export function VerificationBadge({ result }: { result: VerificationResult }) {
   const status = result.verificationStatus ?? "pending";
   const trial = officialTrial(result);
   const warning = trial?.different || result.settlement?.changed || !!result.official?.correctedIssue ||
-    (hasOutcomeConflict(result) && !result.settlement);
+    (status === "mismatch" && !result.official?.prizeOnlyDifference);
   const verified = !result.official?.refreshFailed && !(trial?.isWinning && trial.prizeAmount == null) &&
-    (trial || result.settlement || status === "matched" || status === "partial");
+    (trial?.jisu || (!trial && (status === "matched" || status === "partial")));
   const Icon = warning ? CircleAlert : verified ? ShieldCheck : Clock3;
   return (
     <span
-      title={verificationText(result)}
       className={cn(
-        "inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium",
+        "inline-flex max-w-72 items-center gap-1 rounded-xl px-2.5 py-1 text-xs font-semibold whitespace-normal",
         warning ? "bg-rose-50 text-rose-800" : verified ? "bg-emerald-50 text-emerald-800" : "bg-amber-50 text-amber-800"
       )}
     >
-      <Icon className="size-3.5" aria-hidden />
-      {verificationText(result, true)}
+      <Icon className="size-3.5 shrink-0" aria-hidden />
+      {verificationText(result)}
     </span>
   );
 }
@@ -138,7 +153,7 @@ export function VerificationDetails({
     }
   }
 
-  const warning = ticket?.different || (hasOutcomeConflict(result) && !settlement);
+  const warning = ticket?.different || (result.verificationStatus === "mismatch" && !official?.prizeOnlyDifference);
   const prizeOnly = result.verificationStatus === "partial" || official?.prizeOnlyDifference;
   return (
     <section
@@ -160,6 +175,9 @@ export function VerificationDetails({
             <p role="alert" className="text-amber-800">
               本次查询失败，仍显示上次核对结果。
             </p>
+          )}
+          {ticket?.jisu && (
+            <p className="font-semibold">极速数据 · {sourceResult(ticket.jisu)}</p>
           )}
           {ticket && (
             <p className="font-semibold">
@@ -206,7 +224,7 @@ export function VerificationDetails({
       )}
       {settlement && (
         <div className="space-y-2 text-sm text-slate-700">
-          <p>当前按官方结算 · {formatLotteryDateTime(settlement.checkedAt)}</p>
+          <p>统计已采用官方结果 · {formatLotteryDateTime(settlement.checkedAt)}</p>
           {settlement.changed && (
             <>
               <p className="text-amber-800">最新公告与已采用的结果不同，当前仍按以下号码结算。</p>

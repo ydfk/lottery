@@ -21,19 +21,28 @@ type VerificationBatch struct {
 	IDs           []uuid.UUID `json:"ids"`
 }
 
+type OutcomeConflict struct {
+	LotteryCode string          `json:"lotteryCode"`
+	Issue       string          `json:"issue"`
+	Trial       *OfficialTicket `json:"trial"`
+}
+
 type VerificationCounts struct {
-	Won          int `json:"won"`
-	NotWon       int `json:"notWon"`
-	BonusPending int `json:"bonusPending"`
-	Supplemented int `json:"supplemented"`
-	Applied      int `json:"applied"`
-	Corrected    int `json:"corrected"`
-	NotApplied   int `json:"notApplied"`
-	Matched      int `json:"matched"`
-	Mismatch     int `json:"mismatch"`
-	Partial      int `json:"partial"`
-	Unavailable  int `json:"unavailable"`
-	Skipped      int `json:"skipped"`
+	Conflicts        []OutcomeConflict `json:"conflicts,omitempty"`
+	WinningConflicts int               `json:"winningConflicts"`
+	AmountConflicts  int               `json:"amountConflicts"`
+	Won              int               `json:"won"`
+	NotWon           int               `json:"notWon"`
+	BonusPending     int               `json:"bonusPending"`
+	Supplemented     int               `json:"supplemented"`
+	Applied          int               `json:"applied"`
+	Corrected        int               `json:"corrected"`
+	NotApplied       int               `json:"notApplied"`
+	Matched          int               `json:"matched"`
+	Mismatch         int               `json:"mismatch"`
+	Partial          int               `json:"partial"`
+	Unavailable      int               `json:"unavailable"`
+	Skipped          int               `json:"skipped"`
 }
 
 func sameOfficialPage(start, end string) bool {
@@ -212,6 +221,7 @@ func applyBatchResult(userID string, draw *model.DrawResult, counts *Verificatio
 	}
 	counts.Applied++
 	if outcome := result.Draw.MyResult; outcome != nil && outcome.TicketCount > 0 {
+		counts.recordConflict(result.Draw)
 		if outcome.WonCount > 0 {
 			counts.Won++
 		} else if outcome.PendingCount == 0 {
@@ -232,6 +242,7 @@ func countUnsettledOutcome(userID string, draw *model.DrawResult, counts *Verifi
 		return err
 	}
 	if trial := item.MyResult.Official; trial != nil {
+		counts.recordConflict(item)
 		if trial.IsWinning {
 			counts.Won++
 			if trial.PrizeAmount == nil {
@@ -242,6 +253,20 @@ func countUnsettledOutcome(userID string, draw *model.DrawResult, counts *Verifi
 		}
 	}
 	return nil
+}
+
+// 同一期有多种差异时优先统计是否中奖的分歧，避免重复计数。
+func (counts *VerificationCounts) recordConflict(item DrawHistoryItem) {
+	trial := item.MyResult.Official
+	if trial == nil || !trial.Different {
+		return
+	}
+	counts.Conflicts = append(counts.Conflicts, OutcomeConflict{LotteryCode: item.LotteryCode, Issue: item.Issue, Trial: trial})
+	if trial.WinningDifferent {
+		counts.WinningConflicts++
+	} else if trial.AmountDifferent {
+		counts.AmountConflicts++
+	}
 }
 
 func fetchVerificationBatch(ctx context.Context, code, start, end string, draws []*model.DrawResult) (officialPage, error) {

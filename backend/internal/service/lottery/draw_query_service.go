@@ -13,6 +13,7 @@ import (
 )
 
 type DrawHistoryItem struct {
+	jisu                *model.OfficialDraw
 	MyResult            *DrawOutcome        `json:"myResult,omitempty"`
 	VerifiedTicket      *TicketDetail       `json:"verifiedTicket,omitempty"`
 	OfficialTicket      *OfficialTicket     `json:"officialTicket,omitempty"`
@@ -171,6 +172,7 @@ func applyDrawSort(query *gorm.DB, sort string) *gorm.DB {
 
 func buildDrawHistoryItem(draw model.DrawResult) DrawHistoryItem {
 	item := DrawHistoryItem{
+		jisu:                jisuSnapshot(draw),
 		VerificationMessage: draw.VerificationMessage,
 		VerificationStatus:  draw.VerificationStatus,
 		Official:            draw.Official,

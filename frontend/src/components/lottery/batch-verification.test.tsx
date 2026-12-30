@@ -19,7 +19,7 @@ test("停止后等待当前批次完成，刷新结果且不发送下一批", as
   vi.mocked(verifyDrawBatch).mockImplementation(
     () =>
       new Promise((resolve) => {
-        finish = () => resolve({ won: 0, notWon: 0, bonusPending: 0, supplemented: 0, matched: 0, mismatch: 0, partial: 0, unavailable: 1, applied: 0, corrected: 0, notApplied: 0, skipped: 0 });
+        finish = () => resolve({ winningConflicts: 0, amountConflicts: 0, won: 0, notWon: 0, bonusPending: 0, supplemented: 0, matched: 0, mismatch: 0, partial: 0, unavailable: 1, applied: 0, corrected: 0, notApplied: 0, skipped: 0 });
       })
   );
   function Harness() {

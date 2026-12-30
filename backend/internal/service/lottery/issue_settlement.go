@@ -116,7 +116,7 @@ func AttachTicketPreview(userID string, ticketID uuid.UUID, draw *DrawHistoryIte
 		return err
 	}
 	if draw.Official != nil && !draw.Official.RefreshFailed && draw.Official.CorrectedIssue == "" {
-		draw.OfficialTicket = compareTicket(ticket, draw.Official)
+		draw.OfficialTicket = compareTicket(ticket, draw.Official, draw.jisu)
 		if len(draw.Official.SupplementedPrizes) > 0 {
 			draw.VerifiedTicket, err = buildTicketDetail(db.DB, ticket)
 			if err != nil {

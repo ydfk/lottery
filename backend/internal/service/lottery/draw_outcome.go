@@ -59,7 +59,7 @@ func (result *DrawOutcome) addTicket(ticket model.Ticket, item *DrawHistoryItem)
 		result.Official = nil
 		return
 	}
-	trial := compareTicket(ticket, item.Official)
+	trial := compareTicket(ticket, item.Official, item.jisu)
 	if result.TicketCount == 1 || trial == nil {
 		result.Official = trial
 		return
@@ -70,6 +70,18 @@ func (result *DrawOutcome) addTicket(ticket model.Ticket, item *DrawHistoryItem)
 	total := result.Official
 	total.IsWinning = total.IsWinning || trial.IsWinning
 	total.Different = total.Different || trial.Different
+	total.WinningDifferent = total.WinningDifferent || trial.WinningDifferent
+	total.AmountDifferent = total.AmountDifferent || trial.AmountDifferent
+	if total.Jisu != nil && trial.Jisu != nil {
+		total.Jisu.IsWinning = total.Jisu.IsWinning || trial.Jisu.IsWinning
+		if total.Jisu.PrizeAmount == nil || trial.Jisu.PrizeAmount == nil {
+			total.Jisu.PrizeAmount = nil
+		} else {
+			*total.Jisu.PrizeAmount += *trial.Jisu.PrizeAmount
+		}
+	} else {
+		total.Jisu = nil
+	}
 	total.PrizeNames = append(total.PrizeNames, trial.PrizeNames...)
 	if total.PrizeAmount == nil || trial.PrizeAmount == nil {
 		total.PrizeAmount = nil
