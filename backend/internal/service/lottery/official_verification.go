@@ -16,6 +16,7 @@ import (
 	"go-fiber-starter/pkg/logger"
 
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 )
 
 const (
@@ -102,7 +103,7 @@ func compareOfficial(draw model.DrawResult, official *model.OfficialDraw) string
 		difference("官方常规奖级未覆盖：" + strings.Join(unverified, "、"))
 	}
 	if len(missing) > 0 {
-		slices.Sort(missing)
+		slices.SortFunc(missing, comparePrizeNames)
 		difference("接口缺少奖级：" + strings.Join(missing, "、"))
 	}
 	expected := 6
@@ -175,6 +176,7 @@ func verificationFailure(draw model.DrawResult, err error) string {
 }
 
 func recordVerification(draw *model.DrawResult, attempted time.Time, official *model.OfficialDraw, err error) error {
+	previous := draw.Official
 	draw.VerificationMessage = ""
 	var proposal issueProposal
 	if errors.As(err, &proposal) {
@@ -183,7 +185,7 @@ func recordVerification(draw *model.DrawResult, attempted time.Time, official *m
 		draw.VerificationMessage = proposal.Error()
 	} else if err == nil {
 		draw.Official = official
-		draw.VerificationStatus = compareOfficial(*draw, official)
+		draw.VerificationStatus = compareAndComplete(*draw, official)
 	} else {
 		draw.VerificationMessage = verificationFailure(*draw, err)
 		// 短时不可用不能清除已有的差异，保留上次快照及核对时间。
@@ -199,15 +201,20 @@ func recordVerification(draw *model.DrawResult, attempted time.Time, official *m
 	}
 	draw.VerificationAttempt = &attempted
 	// 网络请求期间主数据可能重新同步，过期结果不得写回。
-	result := db.DB.Model(draw).Where("updated_at = ? AND (verification_attempt IS NULL OR verification_attempt < ?)", draw.UpdatedAt, attempted).
-		Select("Official", "VerificationStatus", "VerificationAttempt", "VerificationMessage").UpdateColumns(draw)
-	if result.Error != nil {
-		return result.Error
-	}
-	if result.RowsAffected == 0 {
-		return fmt.Errorf("开奖记录已更新，请重新核对")
-	}
-	return nil
+	return db.DB.Transaction(func(tx *gorm.DB) error {
+		result := tx.Model(draw).Where("updated_at = ? AND (verification_attempt IS NULL OR verification_attempt < ?)", draw.UpdatedAt, attempted).
+			Select("Official", "VerificationStatus", "VerificationAttempt", "VerificationMessage").UpdateColumns(draw)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return fmt.Errorf("开奖记录已更新，请重新核对")
+		}
+		if needsPrizeRecalculation(previous, draw.Official) {
+			return recalculateHistory(tx, draw.LotteryCode, draw.Issue)
+		}
+		return nil
+	})
 }
 
 func syncedDrawItem(code, issue string) *DrawHistoryItem {

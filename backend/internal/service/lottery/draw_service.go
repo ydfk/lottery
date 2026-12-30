@@ -408,10 +408,12 @@ func saveDrawItem(lotteryType model.LotteryType, item map[string]any, options sa
 		return false, "", err
 	}
 
+	previousDate := draw.DrawDate
 	providerDate := parseDrawDate(extractString(item, "opendate", "awardtime", "drawdate"))
 	if !providerDate.IsZero() || draw.DrawDate.IsZero() {
 		updateDrawDate(&draw, resolveDrawDateForSave(definition, issue, options.ExpectedDrawDate, providerDate))
 	}
+	sameResult := draw.RedNumbers == redNumbers && draw.BlueNumbers == blueNumbers && (providerDate.IsZero() || normalizeDateOnly(previousDate).Equal(normalizeDateOnly(providerDate)))
 	draw.RedNumbers = redNumbers
 	draw.BlueNumbers = blueNumbers
 	draw.SaleAmount = parseFloat(item["saleamount"])
@@ -426,17 +428,22 @@ func saveDrawItem(lotteryType model.LotteryType, item map[string]any, options sa
 			if err := tx.Create(&draw).Error; err != nil {
 				return err
 			}
-		} else {
-			if err := tx.Where("draw_result_id = ?", draw.Id).Delete(&model.DrawPrize{}).Error; err != nil {
-				return err
-			}
 		}
 		records := buildDrawPrizes(draw.Id, item)
+		preservePrizes := !isCreate && sameResult && len(records) == 0
 		if !isCreate {
+			// 同期开奖只返回号码时，不能清空已同步的奖级。
+			if preservePrizes {
+				if err := tx.Where("draw_result_id = ?", draw.Id).Find(&records).Error; err != nil {
+					return err
+				}
+			} else if err := tx.Where("draw_result_id = ?", draw.Id).Delete(&model.DrawPrize{}).Error; err != nil {
+				return err
+			}
 			if draw.Official != nil && !draw.Official.RefreshFailed {
 				draw.VerificationMessage = ""
 				draw.PrizeDetails = records
-				draw.VerificationStatus = compareOfficial(draw, draw.Official)
+				draw.VerificationStatus = compareAndComplete(draw, draw.Official)
 			} else if draw.Official == nil {
 				draw.VerificationStatus = ""
 				draw.VerificationMessage = ""
@@ -445,7 +452,7 @@ func saveDrawItem(lotteryType model.LotteryType, item map[string]any, options sa
 				return err
 			}
 		}
-		if len(records) == 0 {
+		if preservePrizes || len(records) == 0 {
 			return nil
 		}
 		return tx.Create(&records).Error
@@ -503,6 +510,14 @@ func normalizePrizeItems(raw any) []map[string]any {
 	}
 
 	switch actual := raw.(type) {
+	case string:
+		var items []map[string]any
+		if json.Unmarshal([]byte(actual), &items) == nil {
+			return items
+		}
+		return nil
+	case []map[string]any:
+		return actual
 	case []any:
 		result := make([]map[string]any, 0, len(actual))
 		for _, item := range actual {
@@ -515,7 +530,7 @@ func normalizePrizeItems(raw any) []map[string]any {
 		if _, hasName := actual["prizename"]; hasName {
 			return []map[string]any{actual}
 		}
-		if _, hasName := actual["name"]; hasName {
+		if _, hasName := actual["name"]; hasName && actual["singlebonus"] != nil {
 			return []map[string]any{actual}
 		}
 	}

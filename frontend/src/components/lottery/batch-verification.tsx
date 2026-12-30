@@ -6,6 +6,7 @@ import type { DrawResultFilters, VerificationCounts } from "@/types/lottery";
 
 interface BatchVerificationProps {
   filters: DrawResultFilters;
+  scopeLabel?: string;
   disabled: boolean;
   running: boolean;
   onRunningChange: (running: boolean) => void;
@@ -13,7 +14,7 @@ interface BatchVerificationProps {
 }
 
 function summary(counts: VerificationCounts) {
-  return `一致 ${counts.matched} · 差异 ${counts.mismatch} · 待补全 ${counts.partial} · 不可用 ${counts.unavailable} · 已应用 ${counts.applied}（更正期号 ${counts.corrected}） · 未应用 ${counts.notApplied} · 跳过 ${counts.skipped}`;
+  return `一致 ${counts.matched} · 差异 ${counts.mismatch} · 已补全 ${counts.supplemented} · 待补全 ${counts.partial} · 不可用 ${counts.unavailable} · 已应用 ${counts.applied}（更正期号 ${counts.corrected}） · 未应用 ${counts.notApplied} · 跳过 ${counts.skipped}`;
 }
 
 export function BatchVerification(props: BatchVerificationProps) {
@@ -37,6 +38,7 @@ export function BatchVerification(props: BatchVerificationProps) {
     props.onRunningChange(true);
     setMessage("正在统计需要核对的期数…");
     const counts: VerificationCounts = {
+      supplemented: 0,
       matched: 0,
       mismatch: 0,
       partial: 0,
@@ -101,13 +103,12 @@ export function BatchVerification(props: BatchVerificationProps) {
           {stopping ? "正在停止…" : "停止核对"}
         </Button>
       ) : (
-        <Button type="button" disabled={props.disabled} onClick={() => void start()}>
-          <ListChecks aria-hidden /> 批量核对
+        <Button type="button" className="shrink-0 rounded-full" disabled={props.disabled} onClick={() => void start()}>
+          <ListChecks aria-hidden /> 批量补全
         </Button>
       )}
-      <div className="text-sm text-slate-600" role="status">
-        {message ||
-          "核对当前筛选范围内所有期次，包括未加载的历史记录。自动按官方公告更正期号、重算当前账号奖金和统计。"}
+      <div className="min-w-48 flex-1 text-sm text-slate-600" role="status">
+        {message || `${props.scopeLabel ?? "当前筛选范围"}。自动按官方公告补全奖级、更正期号并重算本账号奖金。`}
       </div>
     </div>
   );

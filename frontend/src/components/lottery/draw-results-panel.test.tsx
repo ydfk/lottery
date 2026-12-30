@@ -101,17 +101,22 @@ test("does not expose trend view in app display mode", () => {
 
 test("opens the shared detail sheet from the whole draw row", async () => {
   const user = userEvent.setup();
+  const lost = { ticketCount: 1, wonCount: 0, pendingCount: 0, prizeAmount: 0 };
 
   render(
     <DrawResultsPanel
       displayMode="app"
-      items={[draw]}
+      items={[
+        { ...draw, myResult: lost },
+        { ...draw, id: "draw-2", issue: "2026079", myResult: { ...lost, ticketCount: 0 } },
+        { ...draw, id: "draw-3", issue: "2026078", myResult: { ...lost, pendingCount: 1 } },
+      ]}
       numberTrends={emptyTrends}
       filters={{ lotteryCode: "", issue: "", drawDate: "", sort: "latest" }}
       loading={false}
       loadingMore={false}
       hasMore={false}
-      total={1}
+      total={3}
       completePendingId=""
       syncPending={false}
       onFiltersChange={() => undefined}
@@ -123,14 +128,17 @@ test("opens the shared detail sheet from the whole draw row", async () => {
     />
   );
 
-  expect(screen.queryByRole("button", { name: "补全" })).not.toBeInTheDocument();
+  expect(screen.getByText("未中奖")).toBeVisible();
+  expect(screen.getByText("未购票")).toBeVisible();
+  expect(screen.getByText("待判奖")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "同步极速数据" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "详情" })).not.toBeInTheDocument();
 
   await user.click(screen.getByRole("button", { name: /查看.*双色球第2026080期开奖详情/ }));
 
   expect(screen.getByText("开奖详情")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "返回" })).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "补全" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "同步极速数据" })).toBeInTheDocument();
 });
 
 test("筛选差异并独立核对，列表移除后详情仍展示本次结果", async () => {
@@ -173,7 +181,7 @@ test("筛选差异并独立核对，列表移除后详情仍展示本次结果",
   await user.selectOptions(screen.getByLabelText("官方核对状态"), "mismatch");
   expect(change).toHaveBeenCalledWith({ ...props.filters, verificationStatus: "mismatch" });
   await user.click(screen.getByRole("button", { name: /查看.*双色球第2026080期开奖详情/ }));
-  await user.click(screen.getByRole("button", { name: "官方核对" }));
+  await user.click(screen.getByRole("button", { name: "官方核对并补全" }));
   expect(verify).toHaveBeenCalledWith(item);
   expect(props.onCompleteDraw).not.toHaveBeenCalled();
   view.rerender(<DrawResultsPanel {...props} items={[]} />);
@@ -240,6 +248,7 @@ test("官方结算需要确认，采用后可恢复接口结算", async () => {
 
 test("待核对列表可直接核对，并可按筛选条件批量核对未加载的记录", async () => {
   const user = userEvent.setup();
+  const purchased = { ...draw, myResult: { ticketCount: 2, wonCount: 1, pendingCount: 0, prizeAmount: 15 } };
   const verify = vi.fn().mockResolvedValue(draw);
   const refresh = vi.fn().mockResolvedValue(undefined);
   const filters = { lotteryCode: "ssq", issue: "", drawDate: "", sort: "latest", verificationStatus: "pending" as const };
@@ -253,7 +262,7 @@ test("待核对列表可直接核对，并可按筛选条件批量核对未加�
     render(
       <DrawResultsPanel
         displayMode="web"
-        items={[draw]}
+        items={[purchased]}
         numberTrends={emptyTrends}
         filters={filters}
         loading={false}
@@ -271,11 +280,13 @@ test("待核对列表可直接核对，并可按筛选条件批量核对未加�
         onCompleteDraw={vi.fn()}
       />
     );
+    expect(screen.getByRole("button", { name: "批量补全" })).toBeEnabled();
     await user.click(screen.getByRole("button", { name: "开奖列表" }));
+    expect(screen.getByText("已中奖 · ¥ 15")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "核对" }));
-    expect(verify).toHaveBeenCalledWith(draw);
+    expect(verify).toHaveBeenCalledWith(purchased);
     expect(screen.queryByText("开奖详情")).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "批量核对" }));
+    await user.click(screen.getByRole("button", { name: "批量补全" }));
     expect(confirm).not.toHaveBeenCalled();
     expect(request.mock.calls[0][0]).toContain("lotteryCode=ssq");
     expect(request.mock.calls[0][0]).toContain("verificationStatus=pending");

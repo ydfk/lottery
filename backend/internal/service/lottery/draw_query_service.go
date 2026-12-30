@@ -13,6 +13,8 @@ import (
 )
 
 type DrawHistoryItem struct {
+	MyResult            *DrawOutcome        `json:"myResult,omitempty"`
+	VerifiedTicket      *TicketDetail       `json:"verifiedTicket,omitempty"`
 	OfficialTicket      *OfficialTicket     `json:"officialTicket,omitempty"`
 	Settlement          *SettlementInfo     `json:"settlement,omitempty"`
 	VerificationMessage string              `json:"verificationMessage,omitempty"`
@@ -44,6 +46,8 @@ type DrawPrizeItem struct {
 }
 
 type DrawQueryOptions struct {
+	PurchasedOnly      bool
+	TicketStatus       string
 	UserID             string
 	VerificationStatus string
 	Page               int
@@ -96,6 +100,9 @@ func QueryDrawResults(options DrawQueryOptions) (*DrawPageResult, error) {
 	}
 
 	if err := attachSettlements(options.UserID, items); err != nil {
+		return nil, err
+	}
+	if err := attachDrawOutcomes(db.DB, options.UserID, items); err != nil {
 		return nil, err
 	}
 	return &DrawPageResult{
@@ -182,7 +189,7 @@ func buildDrawHistoryItem(draw model.DrawResult) DrawHistoryItem {
 		PrizeDetails:        make([]DrawPrizeItem, 0, len(draw.PrizeDetails)),
 	}
 
-	for _, prize := range draw.PrizeDetails {
+	for _, prize := range completedPrizes(draw) {
 		prizeItem := DrawPrizeItem{
 			Id:          prize.Id,
 			PrizeName:   prize.PrizeName,

@@ -169,7 +169,25 @@ struct DashboardTrendPoint: Codable, Identifiable, Sendable {
     let recommendationCount: Int
 }
 
+struct DrawOutcome: Codable, Sendable {
+    let ticketCount: Int
+    let wonCount: Int
+    let pendingCount: Int
+    let prizeAmount: Double
+
+    var label: String {
+        if ticketCount == 0 { return "未购票" }
+        if wonCount > 0 {
+            let amount = prizeAmount > 0 ? LotteryFormatters.currency(prizeAmount) : "奖金待公布"
+            return "已中奖 " + amount + (pendingCount > 0 ? " · 部分待判奖" : "")
+        }
+        return pendingCount > 0 ? "待判奖" : "未中奖"
+    }
+}
+
 struct DrawResult: Codable, Identifiable, Sendable {
+    var myResult: DrawOutcome?
+    var verifiedTicket: Ticket?
     let id: String
     let createdAt: String
     let updatedAt: String

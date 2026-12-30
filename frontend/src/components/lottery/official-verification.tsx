@@ -20,6 +20,11 @@ export const verificationLabels: Record<VerificationStatus, string> = {
   unavailable: "官方数据暂不可用",
 };
 
+function prizeRank(name: string) {
+  const index = "一二三四五六七八九".indexOf(name[0]);
+  return index < 0 ? 9 : index;
+}
+
 export function confirmOfficialResult(result: DrawResult | Ticket) {
   const { official, lotteryCode, issue } = result;
   if (!official || official.refreshFailed || !Object.keys(official.prizes).length) return false;
@@ -42,6 +47,13 @@ export function VerificationBadge({ result }: { result: OfficialVerification }) 
     return (
       <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-800">
         <ShieldCheck className="size-3.5" aria-hidden />已按官方结算
+      </span>
+    );
+  }
+  if (status === "matched" && result.official?.supplementedPrizes?.length && !differing && !result.official.refreshFailed && !result.settlement?.changed) {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-800">
+        <ShieldCheck className="size-3.5" aria-hidden />官方已补全
       </span>
     );
   }
@@ -122,6 +134,9 @@ export function VerificationDetails({
       )}
       {official && (
         <>
+          {!!official.supplementedPrizes?.length && !official.refreshFailed && (
+            <p className="text-sm text-emerald-800">已用官方公告补全{official.supplementedPrizes.join("、")}。</p>
+          )}
           {official.refreshFailed && (
             <p role="alert" className="text-amber-800">
               本次查询失败，仍显示上次核对结果。
@@ -153,7 +168,7 @@ export function VerificationDetails({
           {Object.keys(official.prizes).length > 0 && (
             <details>
               <summary className="cursor-pointer text-slate-700">官方单注奖金与注数</summary>
-              {Object.entries(official.prizes).map(([name, prize]) => (
+              {Object.entries(official.prizes).sort(([a], [b]) => prizeRank(a) - prizeRank(b)).map(([name, prize]) => (
                 <div key={name} className="mt-2 flex flex-wrap justify-between gap-1 tabular-nums">
                   <span>{name}</span>
                   <span>

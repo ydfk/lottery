@@ -877,6 +877,13 @@ export default function App() {
         });
         if (result) return result.draw;
       }
+      if (official?.supplementedPrizes?.length && !official.refreshFailed) {
+        toast.success(`第 ${updated.issue} 期 · 官方已补全 ${official.supplementedPrizes.length} 个奖级，奖金和统计已更新`);
+        const ticket = updated.verifiedTicket;
+        if (ticket) setSelectedHistoryTicket((current) => current?.id === ticket.id ? ticket : current);
+        await loadData(false);
+        return updated;
+      }
       if (updated.verificationMessage) {
         toast.warning(updated.verificationMessage);
       } else if (updated.verificationStatus) {
@@ -917,7 +924,7 @@ export default function App() {
         loadHistoryTickets(1, false, historyFilters),
         isTrendLotteryCode(draw.lotteryCode) ? reloadTrend(draw.lotteryCode) : Promise.resolve(),
       ]);
-      toast.success("开奖信息已补全");
+      toast.success("已同步极速数据");
       return result.draw;
     } catch (error) {
       handleRequestError(error, "补全开奖信息失败");
@@ -1182,6 +1189,7 @@ export default function App() {
 
     return (
       <HistoryPanel
+        onBatchRefresh={() => loadData(false)}
         displayMode={displayMode}
         tickets={tickets}
         filters={historyFilters}

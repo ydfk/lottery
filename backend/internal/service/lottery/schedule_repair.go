@@ -31,6 +31,9 @@ func normalizeLocalScheduleDates(definition Definition) error {
 		if err := repairHistoricalIssues(tx, definition); err != nil {
 			return err
 		}
+		if err := completeStoredPrizes(tx, definition.Code); err != nil {
+			return err
+		}
 		return normalizeRecommendationDates(tx, definition)
 	})
 }

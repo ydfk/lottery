@@ -71,7 +71,7 @@ func applyIssueProposal(tx *gorm.DB, owner uuid.UUID, draw model.DrawResult, req
 	snapshot.CorrectedIssue, snapshot.CorrectionDate = "", ""
 	target.Issue = to
 	target.Official = &snapshot
-	target.VerificationStatus = compareOfficial(target, &snapshot)
+	target.VerificationStatus = compareAndComplete(target, &snapshot)
 	target.VerificationMessage = ""
 	target.VerificationAttempt = draw.VerificationAttempt
 	err := tx.Model(&target).Select("Issue", "Official", "VerificationStatus", "VerificationMessage", "VerificationAttempt").Updates(&target).Error

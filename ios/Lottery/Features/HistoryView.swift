@@ -185,6 +185,10 @@ struct HistoryView: View {
                         lotteryCode: ticket.lotteryCode, issue: ticket.issue,
                         onVerified: { draw in
                             guard selected?.id == ticket.id else { return }
+                            if let verified = draw.verifiedTicket, verified.id == ticket.id {
+                                selected = verified
+                                return
+                            }
                             var updated = ticket
                             updated.verificationStatus = draw.verificationStatus
                             updated.verificationMessage = draw.verificationMessage
@@ -412,7 +416,7 @@ struct TicketRow: View {
             if !ticket.drawRedNumbers.isEmpty {
                 VerificationLabel(
                     status: ticket.verificationStatus, ticket: ticket.officialTicket,
-                    settlement: ticket.settlement, compact: true
+                    settlement: ticket.settlement, compact: true, supplemented: ticket.official?.isSupplemented == true
                 )
             }
             StatusPill(status: ticket.status)

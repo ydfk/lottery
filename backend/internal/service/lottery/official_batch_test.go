@@ -178,6 +178,11 @@ func TestOfficialRangeLive(t *testing.T) {
 			if err != nil || draw.RedNumbers != "05,07,15,18,27,32" || draw.BlueNumbers != "03" {
 				t.Fatalf("福彩 2026150 期公告不符 %v", err)
 			}
+			corrected := legacy
+			corrected.Issue = "2026150"
+			if compareAndComplete(corrected, draw) != verificationMatched || len(draw.SupplementedPrizes) != 6 {
+				t.Fatalf("重新核对后未补齐双色球 2026150 期六个奖级 %v", draw.Differences)
+			}
 		}
 	}
 }

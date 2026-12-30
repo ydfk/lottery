@@ -22,14 +22,15 @@ type VerificationBatch struct {
 }
 
 type VerificationCounts struct {
-	Applied     int `json:"applied"`
-	Corrected   int `json:"corrected"`
-	NotApplied  int `json:"notApplied"`
-	Matched     int `json:"matched"`
-	Mismatch    int `json:"mismatch"`
-	Partial     int `json:"partial"`
-	Unavailable int `json:"unavailable"`
-	Skipped     int `json:"skipped"`
+	Supplemented int `json:"supplemented"`
+	Applied      int `json:"applied"`
+	Corrected    int `json:"corrected"`
+	NotApplied   int `json:"notApplied"`
+	Matched      int `json:"matched"`
+	Mismatch     int `json:"mismatch"`
+	Partial      int `json:"partial"`
+	Unavailable  int `json:"unavailable"`
+	Skipped      int `json:"skipped"`
 }
 
 func sameOfficialPage(start, end string) bool {
@@ -45,6 +46,19 @@ func sameOfficialPage(start, end string) bool {
 func PlanVerificationBatches(options DrawQueryOptions) ([]VerificationBatch, error) {
 	var draws []model.DrawResult
 	query := applyDrawFilters(db.DB.Model(&model.DrawResult{}), options)
+	if options.PurchasedOnly {
+		owner, err := parseRequiredUserID(options.UserID)
+		if err != nil {
+			return nil, err
+		}
+		// 购买历史按当前账号、彩种及票据状态筛选。同一期多张票只查一次，兼容大乐透短期号。
+		tickets := db.DB.Model(&model.Ticket{}).Select("1").Where("tickets.user_id = ? AND tickets.lottery_code = draw_results.lottery_code", owner).
+			Where("tickets.issue = draw_results.issue OR (tickets.lottery_code = 'dlt' AND ('20' || tickets.issue = draw_results.issue OR tickets.issue = '20' || draw_results.issue))")
+		if options.TicketStatus != "" {
+			tickets = tickets.Where("tickets.status = ?", options.TicketStatus)
+		}
+		query = query.Where("EXISTS (?)", tickets)
+	}
 	err := query.Select("id", "lottery_code", "issue", "draw_date").
 		Where("lottery_code IN ?", []string{"ssq", "dlt"}).
 		Order("lottery_code, draw_date ASC, issue ASC").Find(&draws).Error
@@ -144,7 +158,13 @@ func VerifyDrawBatch(ctx context.Context, batch VerificationBatch, userID string
 		}
 		switch draw.VerificationStatus {
 		case verificationMatched:
-			counts.Matched++
+			if err != nil {
+				counts.Unavailable++
+			} else if len(draw.Official.SupplementedPrizes) > 0 {
+				counts.Supplemented++
+			} else {
+				counts.Matched++
+			}
 		case verificationMismatch:
 			counts.Mismatch++
 		case verificationPartial:

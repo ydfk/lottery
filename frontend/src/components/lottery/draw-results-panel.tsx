@@ -64,6 +64,7 @@ const sortOptions = [
 
 const sourceLabelMap: Record<string, string> = {
   jisuapi: "极速数据",
+  official: "官方公告",
 };
 
 function formatAmount(value: number) {
@@ -115,6 +116,22 @@ function DrawInfoItem(props: { label: string; value: string | number }) {
   );
 }
 
+function MyDrawResult({ result }: { result: DrawResult["myResult"] }) {
+  if (!result) return <span className="text-slate-400">—</span>;
+  if (!result.ticketCount) return <span className="text-slate-400">未购票</span>;
+  if (result.wonCount) {
+    return (
+      <div className="whitespace-nowrap font-semibold text-emerald-700">
+        已中奖 · {result.prizeAmount > 0 ? formatAmount(result.prizeAmount) : "奖金待公布"}
+        {!!result.pendingCount && <p className="text-xs text-slate-500">另有 {result.pendingCount} 张待判奖</p>}
+      </div>
+    );
+  }
+  return result.pendingCount
+    ? <span className="text-amber-700">待判奖</span>
+    : <span className="font-medium text-slate-600">未中奖</span>;
+}
+
 function DrawHistoryTable(props: {
   items: DrawResult[];
   onSelectDraw: (draw: DrawResult) => void;
@@ -132,6 +149,7 @@ function DrawHistoryTable(props: {
             <TableRow className="bg-slate-50/80">
               <TableHead className="pl-4">彩种</TableHead>
               <TableHead>期号</TableHead>
+              <TableHead>我的中奖情况</TableHead>
               <TableHead>官方核对</TableHead>
               <TableHead>开奖日期</TableHead>
               <TableHead>开奖号码</TableHead>
@@ -159,6 +177,7 @@ function DrawHistoryTable(props: {
                     第 {formatLotteryIssue(item.lotteryCode, item.issue)} 期
                   </button>
                 </TableCell>
+                <TableCell><MyDrawResult result={item.myResult} /></TableCell>
                 <TableCell className="text-slate-600">
                   <div className="flex items-center gap-2">
                     <VerificationBadge result={item} />
@@ -226,7 +245,7 @@ function DrawDetailSheet(props: {
             onClick={() => onCompleteDraw(draw)}
           >
             <RefreshCw className="mr-1.5 size-4" />
-            {completePendingId === draw.id ? "处理中" : "补全"}
+            {completePendingId === draw.id ? "处理中" : "同步极速数据"}
           </Button>
         ) : undefined
       }
@@ -237,6 +256,7 @@ function DrawDetailSheet(props: {
           <div className="space-y-3">
             <div className="flex flex-wrap items-center gap-2">
               <Badge variant="secondary">{getLotteryDisplayName(draw.lotteryCode)}</Badge>
+              <MyDrawResult result={draw.myResult} />
               <Badge variant="secondary">
                 第 {formatLotteryIssue(draw.lotteryCode, draw.issue)} 期
               </Badge>
@@ -260,7 +280,7 @@ function DrawDetailSheet(props: {
                 disabled={completePendingId === draw.id}
                 onClick={() => props.onVerify(draw)}
               >
-                官方核对
+                官方核对并补全
               </Button>
             }
           />
@@ -650,9 +670,11 @@ export function DrawResultsPanel(props: DrawResultsPanelProps) {
         ) : null}
       </fieldset>
 
-      {!showTrend && (displayMode === "web" || batchRunning) && props.onBatchRefresh && (
+      {props.onBatchRefresh && (
         <BatchVerification
+          key={JSON.stringify(filters)}
           filters={filters}
+          scopeLabel={`开奖列表 · ${activeFilterLabels.join(" · ") || "全部历史开奖"} · 共 ${total} 期`}
           running={batchRunning}
           onRunningChange={setBatchRunning}
           disabled={loading || loadingMore || syncPending || !!completePendingId || !total}

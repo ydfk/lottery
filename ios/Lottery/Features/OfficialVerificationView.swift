@@ -6,6 +6,15 @@ struct OfficialDraw: Codable, Sendable {
         let singleBonus: Double
     }
 
+    var supplementedPrizes: [String]?
+    var isSupplemented: Bool { !refreshFailed && supplementedPrizes?.isEmpty == false }
+    var orderedPrizeNames: [String] {
+        let levels = Array("一二三四五六七八九")
+        func rank(_ name: String) -> Int {
+            name.first.flatMap { levels.firstIndex(of: $0) } ?? levels.count
+        }
+        return prizes.keys.sorted { (rank($0), $0) < (rank($1), $1) }
+    }
     var correctedIssue: String?
     var correctionDate: String?
     let source: String
@@ -49,6 +58,7 @@ struct VerificationLabel: View {
     var ticket: OfficialTicket?
     var settlement: SettlementInfo?
     var compact = false
+    var supplemented = false
 
     private var warning: Bool { ticket?.different == true || status == .mismatch }
 
@@ -56,6 +66,7 @@ struct VerificationLabel: View {
         if settlement?.changed == true { return "公告更新" }
         if settlement != nil { return "官方结算" }
         if warning { return "有差异" }
+        if supplemented { return "已补全" }
         switch status ?? .pending {
         case .pending: return "待核对"
         case .matched: return "已核对"
@@ -66,7 +77,7 @@ struct VerificationLabel: View {
     }
 
     var body: some View {
-        let title = ticket?.different == true ? "中奖结果有差异" : (status ?? .pending).title
+        let title = ticket?.different == true ? "中奖结果有差异" : supplemented ? "官方已补全" : (status ?? .pending).title
         let fullTitle = settlement == nil ? title : title + (settlement?.changed == true ? " · 公告已更新" : " · 已按官方结算")
         let adopted = compact && settlement?.changed == false
         let icon = adopted ? "checkmark.seal.fill" : warning ? "exclamationmark.triangle.fill" : status == .matched ? "checkmark.seal.fill" : "clock"
@@ -103,11 +114,15 @@ struct OfficialVerificationView: View {
 
     var body: some View {
         Section {
-            VerificationLabel(status: status, ticket: ticket, settlement: settlement)
+            VerificationLabel(status: status, ticket: ticket, settlement: settlement, supplemented: official?.isSupplemented == true)
             if let verificationMessage {
                 Text(verificationMessage).font(.callout).foregroundStyle(.orange)
             }
             if let official {
+                if official.isSupplemented, let levels = official.supplementedPrizes {
+                    Text("已用官方公告补全" + levels.joined(separator: "、") + "。")
+                        .font(.footnote).foregroundStyle(LotteryPalette.jade)
+                }
                 if official.refreshFailed {
                     Text("本次查询失败，仍显示上次核对结果。").foregroundStyle(.orange)
                 }
@@ -120,7 +135,7 @@ struct OfficialVerificationView: View {
                 }
                 if !official.prizes.isEmpty {
                     DisclosureGroup("官方单注奖金与注数") {
-                        ForEach(official.prizes.keys.sorted(), id: \.self) { name in
+                        ForEach(official.orderedPrizeNames, id: \.self) { name in
                             if let prize = official.prizes[name] {
                                 LabeledContent(name, value: "\(LotteryFormatters.currency(prize.singleBonus)) · \(prize.winnerCount) 注")
                             }
@@ -171,7 +186,7 @@ private struct SettlementControl: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Button(verifying ? "核对中…" : "官方核对", systemImage: "checkmark.seal") {
+            Button(verifying ? "核对中…" : "官方核对并补全", systemImage: "checkmark.seal") {
                 Task { await verify() }
             }
             .buttonStyle(.bordered)

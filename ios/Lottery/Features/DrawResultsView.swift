@@ -249,12 +249,23 @@ struct DrawRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text(LotteryKind(rawValue: draw.lotteryCode)?.name ?? draw.lotteryCode)
-                    .font(.headline)
-                Text("第 \(draw.issue) 期").foregroundStyle(.secondary)
-                Spacer()
-                Text(String(draw.drawDate.prefix(10))).font(.caption).foregroundStyle(.secondary)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) {
+                    identity
+                    Text(String(draw.drawDate.prefix(10))).font(.caption).foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                    outcome
+                }
+                HStack(spacing: 5) {
+                    identity
+                    Text(String(draw.drawDate.prefix(10).suffix(5))).font(.caption).foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                    outcome
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    identity
+                    HStack { Text(String(draw.drawDate.prefix(10))).font(.caption); Spacer(); outcome }
+                }
             }
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 6) {
@@ -271,12 +282,27 @@ struct DrawRow: View {
         .padding(.vertical, 5)
     }
 
+    private var identity: some View {
+        HStack(spacing: 5) {
+            Text(LotteryKind(rawValue: draw.lotteryCode)?.name ?? draw.lotteryCode).font(.headline)
+            Text(draw.issue).font(.subheadline).foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder private var outcome: some View {
+        if let result = draw.myResult {
+            Text(result.label)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(result.wonCount > 0 ? LotteryPalette.jade : Color.secondary)
+        }
+    }
+
     private var balls: some View {
         NumberBalls(redNumbers: draw.redNumbers, blueNumbers: draw.blueNumbers, compact: true)
     }
 
     private var verification: some View {
-        VerificationLabel(status: draw.verificationStatus, settlement: draw.settlement, compact: true)
+        VerificationLabel(status: draw.verificationStatus, settlement: draw.settlement, compact: true, supplemented: draw.official?.isSupplemented == true)
     }
 }
 
@@ -350,6 +376,9 @@ private struct DrawDetailView: View {
             List {
                 if let errorMessage { ErrorBanner(message: errorMessage).listRowBackground(Color.clear) }
                 Section("接口开奖号码") {
+                    if let result = draw.myResult {
+                        LabeledContent("我的中奖情况", value: result.label)
+                    }
                     NumberBalls(redNumbers: draw.redNumbers, blueNumbers: draw.blueNumbers)
                         .padding(.vertical, 8)
                 }
@@ -408,7 +437,7 @@ private struct DrawDetailView: View {
             .toolbar {
                 ToolbarItemGroup(placement: .bottomBar) {
                     if isCompleting { ProgressView() }
-                    Button("补全", systemImage: "arrow.clockwise") {
+                    Button("同步极速数据", systemImage: "arrow.clockwise") {
                         Task {
                             isCompleting = true
                             defer { isCompleting = false }

@@ -9,6 +9,7 @@ import {
 } from "react";
 import { format } from "date-fns";
 import { ArrowDownWideNarrow, ChevronDown, Pencil, SlidersHorizontal } from "lucide-react";
+import { BatchVerification } from "@/components/lottery/batch-verification";
 import { VerificationBadge } from "@/components/lottery/official-verification";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
@@ -61,6 +62,7 @@ function TicketVerificationButton({ ticket, verifyingId, onVerify }: TicketVerif
 }
 
 interface HistoryPanelProps extends TicketVerificationProps {
+  onBatchRefresh?: () => Promise<void>;
   onSettle: SettleDraw;
   displayMode: LotteryDisplayMode;
   tickets: Ticket[];
@@ -249,6 +251,7 @@ export function HistoryPanel(props: HistoryPanelProps) {
     onDeleteTicket,
   } = props;
   const loadMoreTriggerRef = useRef<HTMLDivElement | null>(null);
+  const [batchRunning, setBatchRunning] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [, startTransition] = useTransition();
   const isWebDisplay = displayMode === "web";
@@ -318,7 +321,7 @@ export function HistoryPanel(props: HistoryPanelProps) {
 
   return (
     <div className="space-y-6">
-      <section className="rounded-[1.6rem] border border-white/60 bg-white/88 p-4 shadow-[0_16px_40px_rgba(15,23,42,0.08)] backdrop-blur">
+      <fieldset disabled={batchRunning} className="min-w-0 rounded-[1.6rem] border border-white/60 bg-white/88 p-4 shadow-[0_16px_40px_rgba(15,23,42,0.08)] backdrop-blur">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <Badge className="bg-slate-900 text-white hover:bg-slate-900">历史</Badge>
@@ -429,7 +432,19 @@ export function HistoryPanel(props: HistoryPanelProps) {
             </div>
           </div>
         ) : null}
-      </section>
+      </fieldset>
+
+      {props.onBatchRefresh && (
+        <BatchVerification
+          key={JSON.stringify(filters)}
+          scopeLabel={`仅核对已购票期次 · ${activeFilterLabels.join(" · ") || "全部购买历史"} · 共 ${total} 张票`}
+          filters={{ lotteryCode: filters.lotteryCode, ticketStatus: filters.status, purchasedOnly: true, issue: "", drawDate: "", sort: "latest" }}
+          running={batchRunning}
+          onRunningChange={setBatchRunning}
+          disabled={loading || loadingMore || !!props.verifyingId || !!recheckPending || !total}
+          onRefresh={props.onBatchRefresh}
+        />
+      )}
 
       {loading ? (
         <Card className="border-white/60 bg-white/85 backdrop-blur">
@@ -442,7 +457,7 @@ export function HistoryPanel(props: HistoryPanelProps) {
           {isWebDisplay ? (
             <HistoryTable
               items={tickets}
-              verifyingId={props.verifyingId}
+              verifyingId={batchRunning ? "batch" : props.verifyingId}
               onVerify={props.onVerify}
               recheckPending={recheckPending}
               onSelectTicket={onSelectTicket}
@@ -620,8 +635,8 @@ export function HistoryPanel(props: HistoryPanelProps) {
           <TicketCard
             ticket={selectedTicket}
             onSettle={props.onSettle}
-            verificationAction={<TicketVerificationButton ticket={selectedTicket} verifyingId={props.verifyingId} onVerify={props.onVerify} />}
-            verifying={!!props.verifyingId}
+            verificationAction={<TicketVerificationButton ticket={selectedTicket} verifyingId={batchRunning ? "batch" : props.verifyingId} onVerify={props.onVerify} />}
+            verifying={batchRunning || !!props.verifyingId}
           />
         )}
       </DetailSheet>

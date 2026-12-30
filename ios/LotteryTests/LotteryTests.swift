@@ -9,7 +9,7 @@ struct LotteryTests {
     func inlineVerificationLayout() throws {
         let ticketJSON = #"{"id":"one","lotteryCode":"ssq","recommendationId":"rec","issue":"2026150","source":"manual","recognizedText":"","status":"won","costAmount":2,"prizeAmount":5,"purchasedAt":"2026-12-29","notes":"","entries":[],"imageUrl":"","drawDate":"2026-12-29","drawRedNumbers":"","drawBlueNumbers":"","verificationStatus":"mismatch"}"#
         var ticket = try JSONDecoder().decode(Ticket.self, from: Data(ticketJSON.utf8))
-        let drawJSON = #"{"id":"two","createdAt":"","updatedAt":"","lotteryCode":"dlt","issue":"2026149","drawDate":"2026-12-28","redNumbers":"01,15,18,23,33","blueNumbers":"06,07","saleAmount":0,"prizePoolAmount":0,"source":"jisuapi","rawPayload":"","prizeDetails":[],"verificationStatus":"matched"}"#
+        let drawJSON = #"{"id":"two","createdAt":"","updatedAt":"","lotteryCode":"dlt","issue":"2026149","myResult":{"ticketCount":1,"wonCount":1,"pendingCount":0,"prizeAmount":15},"drawDate":"2026-12-28","redNumbers":"01,15,18,23,33","blueNumbers":"06,07","saleAmount":0,"prizePoolAmount":0,"source":"jisuapi","rawPayload":"","prizeDetails":[],"verificationStatus":"matched"}"#
         let draw = try JSONDecoder().decode(DrawResult.self, from: Data(drawJSON.utf8))
 
         func render(_ width: CGFloat) throws -> UIImage {
@@ -34,6 +34,15 @@ struct LotteryTests {
         let wide = try render(380)
         #expect(compact.size.height <= original.size.height + 2)
         #expect(compact.size.height <= wide.size.height + 2)
+    }
+
+    @Test("当期中奖结果区分未购票、待判奖和未中奖")
+    func drawOutcomeLabels() {
+        #expect(DrawOutcome(ticketCount: 0, wonCount: 0, pendingCount: 0, prizeAmount: 0).label == "未购票")
+        #expect(DrawOutcome(ticketCount: 1, wonCount: 0, pendingCount: 1, prizeAmount: 0).label == "待判奖")
+        #expect(DrawOutcome(ticketCount: 2, wonCount: 0, pendingCount: 0, prizeAmount: 0).label == "未中奖")
+        let won = DrawOutcome(ticketCount: 2, wonCount: 1, pendingCount: 0, prizeAmount: 15)
+        #expect(won.label.contains("已中奖") && won.label.contains("15"))
     }
 
     @Test("双色球选号规则与金额计算")

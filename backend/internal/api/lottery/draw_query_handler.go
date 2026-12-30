@@ -61,13 +61,20 @@ func drawQueryOptions(c *fiber.Ctx) lotteryService.DrawQueryOptions {
 // @Param issue query string false "期号"
 // @Param drawDate query string false "开奖日期"
 // @Param verificationStatus query string false "核对状态" Enums(pending, matched, mismatch, partial, unavailable)
+// @Param purchasedOnly query bool false "仅当前账号购买过的期次"
+// @Param ticketStatus query string false "购买历史票据状态" Enums(pending, won, not_won)
 // @Success 200 {object} VerificationPlanResponse
 // @Router /lotteries/draws/verification-batches [get]
 func PlanVerificationBatches(c *fiber.Ctx) error {
-	if _, err := currentUserID(c); err != nil {
+	userID, err := currentUserID(c)
+	if err != nil {
 		return err
 	}
-	batches, err := lotteryService.PlanVerificationBatches(drawQueryOptions(c))
+	options := drawQueryOptions(c)
+	options.UserID = userID
+	options.PurchasedOnly = c.QueryBool("purchasedOnly")
+	options.TicketStatus = c.Query("ticketStatus")
+	batches, err := lotteryService.PlanVerificationBatches(options)
 	if err != nil {
 		return err
 	}
@@ -102,7 +109,7 @@ func VerifyDrawBatch(c *fiber.Ctx) error {
 	return response.Success(c, counts)
 }
 
-// @Summary 单独从官方渠道核对已入库开奖，不修改票据结算
+// @Summary 核对官方开奖，安全补齐缺失的奖级并重算，不切换账号结算来源
 // @Tags lottery
 // @Produce json
 // @Security BearerAuth

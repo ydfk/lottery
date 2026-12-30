@@ -27,6 +27,10 @@ export function getDashboard() {
 
 function drawQuery(filters: DrawResultFilters) {
   const query = new URLSearchParams({ sort: filters.sort || "latest" });
+  if (filters.purchasedOnly) {
+    query.set("purchasedOnly", "true");
+    if (filters.ticketStatus) query.set("ticketStatus", filters.ticketStatus);
+  }
   if (filters.lotteryCode) {
     query.set("lotteryCode", filters.lotteryCode);
   }

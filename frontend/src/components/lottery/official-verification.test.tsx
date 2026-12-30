@@ -50,6 +50,18 @@ test("票据详情展示复算金额，按开奖 ID 结算且携带当前票据 
   }
 });
 
+test("补全后显示官方来源，按奖级顺序展示明细", () => {
+  const prize = { singleBonus: 5, winnerCount: 3 };
+  const completed = {
+    ...official, differences: [], supplementedPrizes: ["一等奖", "二等奖", "三等奖"],
+    prizes: { 一等奖: prize, 三等奖: prize, 二等奖: prize },
+  };
+  render(<VerificationDetails result={{ ...ticket, verificationStatus: "matched", officialTicket: undefined, official: completed }} />);
+  expect(screen.getByText("官方已补全")).toBeVisible();
+  expect(screen.queryByText("奖级待补全")).not.toBeInTheDocument();
+  expect(screen.getAllByText(/^[一二三]等奖$/).map((node) => node.textContent)).toEqual(["一等奖", "二等奖", "三等奖"]);
+});
+
 test("刷新失败时保留恢复入口并阻止采用失效公告", () => {
   const settlement = { ...official, changed: true };
   const stale = { ...ticket, settlement, official: { ...official, refreshFailed: true } };
@@ -85,6 +97,7 @@ test("历史票据的待核对入口使用开奖 ID，不触发重判或结算",
     recheckPending: false,
     deletePending: false,
     verifyingId: "",
+    onBatchRefresh: vi.fn(),
     onVerify,
     onSettle,
     onRecheckTicket,
@@ -98,6 +111,7 @@ test("历史票据的待核对入口使用开奖 ID，不触发重判或结算",
     onDeleteTicket: vi.fn(),
   };
   const view = render(<HistoryPanel {...props} selectedTicket={null} />);
+  expect(screen.getByRole("button", { name: "批量补全" })).toBeEnabled();
   expect(screen.getByText("待核对")).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "核对" }));
   expect(onVerify).toHaveBeenCalledWith("my-draw", "my-ticket");

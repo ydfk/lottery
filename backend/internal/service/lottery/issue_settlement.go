@@ -93,7 +93,7 @@ func AttachSettlement(userID string, item *DrawHistoryItem) error {
 		return err
 	}
 	item.Settlement = settlementInfo(selected, item.Official)
-	return nil
+	return attachSingleOutcome(db.DB, userID, item)
 }
 
 var ErrSettlementConflict = errors.New("无法切换结算来源")
@@ -117,6 +117,12 @@ func AttachTicketPreview(userID string, ticketID uuid.UUID, draw *DrawHistoryIte
 	}
 	if draw.Official != nil && !draw.Official.RefreshFailed && draw.Official.CorrectedIssue == "" {
 		draw.OfficialTicket = compareTicket(ticket, draw.Official)
+		if len(draw.Official.SupplementedPrizes) > 0 {
+			draw.VerifiedTicket, err = buildTicketDetail(db.DB, ticket)
+			if err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }
@@ -178,6 +184,9 @@ func SetIssueSettlement(userID string, drawID uuid.UUID, request SettlementReque
 		result.RecommendationCount = len(recommendations)
 		result.Draw = buildDrawHistoryItem(draw)
 		result.Draw.Settlement = settlementInfo(selected, draw.Official)
+		if err := attachSingleOutcome(tx, userID, &result.Draw); err != nil {
+			return err
+		}
 		if request.TicketID != nil {
 			result.Ticket, err = getTicketDetailWithDB(tx, request.TicketID.String(), userID)
 			if err != nil {
@@ -229,6 +238,9 @@ func saveSettlement(tx *gorm.DB, owner uuid.UUID, draw model.DrawResult, request
 type settlementJudge func(reds, blues string, additional bool) (PrizeResult, error)
 
 func newSettlementJudge(draw model.DrawResult, selected *model.OfficialDraw) settlementJudge {
+	if selected == nil && draw.VerificationStatus == verificationMatched && draw.Official != nil && len(draw.Official.SupplementedPrizes) > 0 && !draw.Official.RefreshFailed {
+		selected = draw.Official
+	}
 	if selected != nil {
 		return func(reds, blues string, additional bool) (PrizeResult, error) {
 			result, known := judgeOfficial(draw.LotteryCode, draw.Issue, reds, blues, additional, selected)
