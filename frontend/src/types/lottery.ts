@@ -13,6 +13,7 @@ export interface LotteryType {
 export type VerificationStatus = "matched" | "mismatch" | "pending" | "partial" | "unavailable";
 
 export interface SettlementRequest {
+  correctedIssue?: string;
   source: "official" | "jisuapi";
   checkedAt?: string;
   ticketId?: string;
@@ -28,6 +29,9 @@ export interface SettlementResult {
 export type SettleDraw = (id: string, request: SettlementRequest) => Promise<SettlementResult | undefined>;
 
 export interface VerificationCounts {
+  applied: number;
+  corrected: number;
+  notApplied: number;
   matched: number;
   mismatch: number;
   partial: number;
@@ -45,6 +49,8 @@ export interface OfficialVerification {
   };
   verificationStatus?: VerificationStatus;
   official?: {
+    correctedIssue?: string;
+    correctionDate?: string;
     source: string;
     checkedAt: string;
     redNumbers: string;

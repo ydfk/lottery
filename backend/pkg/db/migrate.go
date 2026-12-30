@@ -55,7 +55,11 @@ func autoMigrate() error {
 	if err := DB.Exec("DROP INDEX IF EXISTS idx_recommendations_user_lottery_issue_created").Error; err != nil {
 		return err
 	}
-	if err := DB.Exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_recommendations_user_lottery_issue ON recommendations(user_id, lottery_code, issue)").Error; err != nil {
+	if err := DB.Exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_recommendations_active_issue ON recommendations(user_id, lottery_code, issue) WHERE historical_duplicate = false").Error; err != nil {
+		return err
+	}
+	// 新索引创建成功后再移除旧约束，保留普通推荐的唯一性。
+	if err := DB.Exec("DROP INDEX IF EXISTS idx_recommendations_user_lottery_issue").Error; err != nil {
 		return err
 	}
 	return DB.Exec("CREATE INDEX IF NOT EXISTS idx_tickets_user_lottery_issue ON tickets(user_id, lottery_code, issue)").Error
@@ -168,7 +172,7 @@ func cleanupDuplicateTickets() error {
 
 func cleanupDuplicateRecommendations() error {
 	recommendations := make([]lotteryModel.Recommendation, 0)
-	if err := DB.Order("created_at asc").Order("id asc").Find(&recommendations).Error; err != nil {
+	if err := DB.Where("historical_duplicate = ?", false).Order("created_at asc").Order("id asc").Find(&recommendations).Error; err != nil {
 		return err
 	}
 

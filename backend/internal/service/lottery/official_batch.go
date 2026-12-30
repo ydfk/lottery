@@ -17,10 +17,14 @@ const officialPageSize = 30
 var ErrInvalidVerificationBatch = errors.New("请提交同一彩种、期号跨度不超过 30 期的开奖记录")
 
 type VerificationBatch struct {
-	IDs []uuid.UUID `json:"ids"`
+	ApplyOfficial bool        `json:"applyOfficial,omitempty"`
+	IDs           []uuid.UUID `json:"ids"`
 }
 
 type VerificationCounts struct {
+	Applied     int `json:"applied"`
+	Corrected   int `json:"corrected"`
+	NotApplied  int `json:"notApplied"`
 	Matched     int `json:"matched"`
 	Mismatch    int `json:"mismatch"`
 	Partial     int `json:"partial"`
@@ -43,13 +47,12 @@ func PlanVerificationBatches(options DrawQueryOptions) ([]VerificationBatch, err
 	query := applyDrawFilters(db.DB.Model(&model.DrawResult{}), options)
 	err := query.Select("id", "lottery_code", "issue", "draw_date").
 		Where("lottery_code IN ?", []string{"ssq", "dlt"}).
-		Where("verification_status IS NULL OR verification_status IN ?", []string{"", verificationPartial, verificationUnavailable}).
-		Order("lottery_code, draw_date DESC, issue DESC").Find(&draws).Error
+		Order("lottery_code, draw_date ASC, issue ASC").Find(&draws).Error
 	if err != nil {
 		return nil, err
 	}
 	batches := []VerificationBatch{}
-	var code, end string
+	var code, start string
 	var lastDate time.Time
 	for _, draw := range draws {
 		issue := normalizeIssueByCode(draw.LotteryCode, draw.Issue)
@@ -58,12 +61,12 @@ func PlanVerificationBatches(options DrawQueryOptions) ([]VerificationBatch, err
 		}
 		// 福彩按日期查询，两个月最多 27 期。体彩按期号查询，留出休市偏移的余量。
 		date := normalizeDateOnly(draw.DrawDate)
-		split := lastDate.Before(date) || date.AddDate(0, 0, 60).Before(lastDate)
+		split := date.Before(lastDate) || lastDate.AddDate(0, 0, 60).Before(date)
 		if code == "dlt" && !draw.DrawDate.IsZero() && len(batches) > 0 && len(batches[len(batches)-1].IDs) >= 20 {
 			split = true
 		}
-		if len(batches) == 0 || split || draw.LotteryCode != code || !sameOfficialPage(issue, end) || len(batches[len(batches)-1].IDs) == officialPageSize {
-			code, end, lastDate = draw.LotteryCode, issue, date
+		if len(batches) == 0 || split || draw.LotteryCode != code || !sameOfficialPage(start, issue) || len(batches[len(batches)-1].IDs) == officialPageSize {
+			code, start, lastDate = draw.LotteryCode, issue, date
 			batches = append(batches, VerificationBatch{})
 		}
 		current := &batches[len(batches)-1]
@@ -72,13 +75,18 @@ func PlanVerificationBatches(options DrawQueryOptions) ([]VerificationBatch, err
 	return batches, nil
 }
 
-// 每批只请求一次官网。重读状态，跳过制订计划后已核对完成的记录。
-func VerifyDrawBatch(ctx context.Context, batch VerificationBatch) (*VerificationCounts, error) {
+// 每批只请求一次官网，按日期从早到晚处理连续错期。
+func VerifyDrawBatch(ctx context.Context, batch VerificationBatch, userID string) (*VerificationCounts, error) {
+	if batch.ApplyOfficial {
+		if _, err := parseRequiredUserID(userID); err != nil {
+			return nil, ErrInvalidVerificationBatch
+		}
+	}
 	if len(batch.IDs) == 0 || len(batch.IDs) > officialPageSize {
 		return nil, ErrInvalidVerificationBatch
 	}
 	var draws []model.DrawResult
-	if err := db.DB.Preload("PrizeDetails").Where("id IN ?", batch.IDs).Find(&draws).Error; err != nil {
+	if err := db.DB.Preload("PrizeDetails").Where("id IN ?", batch.IDs).Order("draw_date ASC, issue ASC").Find(&draws).Error; err != nil {
 		return nil, err
 	}
 	if len(draws) != len(batch.IDs) {
@@ -97,7 +105,7 @@ func VerifyDrawBatch(ctx context.Context, batch VerificationBatch) (*Verificatio
 		if draw.LotteryCode != code || !validOfficialIssue(issue) {
 			return nil, ErrInvalidVerificationBatch
 		}
-		if draw.VerificationStatus == verificationMatched || draw.VerificationStatus == verificationMismatch {
+		if !batch.ApplyOfficial && draw.VerificationStatus == verificationMatched {
 			counts.Skipped++
 			continue
 		}
@@ -129,6 +137,11 @@ func VerifyDrawBatch(ctx context.Context, batch VerificationBatch) (*Verificatio
 		if saveErr := recordVerification(draw, attempted, official, err); saveErr != nil {
 			return nil, saveErr
 		}
+		if batch.ApplyOfficial && draw.VerificationStatus != verificationUnavailable {
+			if applyErr := applyBatchResult(userID, draw, counts); applyErr != nil {
+				return nil, applyErr
+			}
+		}
 		switch draw.VerificationStatus {
 		case verificationMatched:
 			counts.Matched++
@@ -145,6 +158,30 @@ func VerifyDrawBatch(ctx context.Context, batch VerificationBatch) (*Verificatio
 		}
 	}
 	return counts, nil
+}
+
+// 没有可用奖金、公告过期或仍然冲突时，只记录未应用，不妨碍余下期次。
+func applyBatchResult(userID string, draw *model.DrawResult, counts *VerificationCounts) error {
+	current := draw.Official
+	if current == nil || current.RefreshFailed || len(current.Prizes) == 0 {
+		counts.NotApplied++
+		return nil
+	}
+	_, err := SetIssueSettlement(userID, draw.Id, SettlementRequest{
+		Source: "official", CheckedAt: &current.CheckedAt, CorrectedIssue: current.CorrectedIssue,
+	})
+	if errors.Is(err, ErrSettlementConflict) || isUniqueConstraintError(err) {
+		counts.NotApplied++
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	counts.Applied++
+	if current.CorrectedIssue != "" {
+		counts.Corrected++
+	}
+	return nil
 }
 
 func fetchVerificationBatch(ctx context.Context, code, start, end string, draws []*model.DrawResult) (officialPage, error) {

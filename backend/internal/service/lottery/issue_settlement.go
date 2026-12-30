@@ -15,9 +15,10 @@ import (
 )
 
 type SettlementRequest struct {
-	Source    string     `json:"source" enums:"official,jisuapi"`
-	CheckedAt *time.Time `json:"checkedAt,omitempty"`
-	TicketID  *uuid.UUID `json:"ticketId,omitempty"`
+	CorrectedIssue string     `json:"correctedIssue,omitempty"`
+	Source         string     `json:"source" enums:"official,jisuapi"`
+	CheckedAt      *time.Time `json:"checkedAt,omitempty"`
+	TicketID       *uuid.UUID `json:"ticketId,omitempty"`
 }
 
 type SettlementResult struct {
@@ -104,7 +105,23 @@ func lockedDraw(tx *gorm.DB, id uuid.UUID) (model.DrawResult, error) {
 	return draw, err
 }
 
-// 仅接受来源和用户看到的公告时间，所有号码与奖金额均取自服务端。
+// 单张票据的试算只附加在当前核对响应中，不写入共享开奖行。
+func AttachTicketPreview(userID string, ticketID uuid.UUID, draw *DrawHistoryItem) error {
+	owner, err := parseRequiredUserID(userID)
+	if err != nil {
+		return err
+	}
+	var ticket model.Ticket
+	if err := db.DB.Preload("Entries").Where("id = ? AND user_id = ? AND lottery_code = ? AND issue IN ?", ticketID, owner, draw.LotteryCode, issueAliases(draw.LotteryCode, draw.Issue)).First(&ticket).Error; err != nil {
+		return err
+	}
+	if draw.Official != nil && !draw.Official.RefreshFailed && draw.Official.CorrectedIssue == "" {
+		draw.OfficialTicket = compareTicket(ticket, draw.Official)
+	}
+	return nil
+}
+
+// 只接受来源、已确认的期号和公告时间，所有号码与奖金额均取自服务端。
 func SetIssueSettlement(userID string, drawID uuid.UUID, request SettlementRequest) (*SettlementResult, error) {
 	owner, err := parseRequiredUserID(userID)
 	if err != nil {
@@ -115,6 +132,12 @@ func SetIssueSettlement(userID string, drawID uuid.UUID, request SettlementReque
 		draw, err := lockedDraw(tx, drawID)
 		if err != nil {
 			return err
+		}
+		if request.Source == "official" && (request.CorrectedIssue != "" || (draw.Official != nil && draw.Official.CorrectedIssue != "")) {
+			draw, err = applyIssueProposal(tx, owner, draw, request)
+			if err != nil {
+				return err
+			}
 		}
 		code := draw.LotteryCode
 		issue := normalizeIssueByCode(code, draw.Issue)
@@ -176,7 +199,7 @@ func saveSettlement(tx *gorm.DB, owner uuid.UUID, draw model.DrawResult, request
 	switch request.Source {
 	case "official":
 		selected := draw.Official
-		if selected == nil || selected.RefreshFailed || request.CheckedAt == nil || !selected.CheckedAt.Equal(*request.CheckedAt) {
+		if selected == nil || selected.CorrectedIssue != "" || selected.RefreshFailed || request.CheckedAt == nil || !selected.CheckedAt.Equal(*request.CheckedAt) {
 			return nil, fmt.Errorf("%w，公告已更新或不可用，请重新核对后确认", ErrSettlementConflict)
 		}
 		if code != "ssq" && (code != "dlt" || issue < "2019019") {

@@ -6,6 +6,7 @@ struct SettlementPayload: Encodable {
     let source: String
     let checkedAt: String?
     let ticketId: String?
+    var correctedIssue: String? = nil
 }
 
 struct SettlementInfo: Codable, Sendable {
@@ -220,8 +221,9 @@ extension APIClient {
         )
     }
 
-    func verifyDraw(id: String) async throws -> DrawResult {
-        try await request("lotteries/draws/\(id)/verify", method: "POST")
+    func verifyDraw(id: String, ticketId: String? = nil) async throws -> DrawResult {
+        let query = ticketId.map { [URLQueryItem(name: "ticketId", value: $0)] } ?? []
+        return try await request("lotteries/draws/\(id)/verify", method: "POST", query: query)
     }
 
     func syncDraw(code: String, issue: String) async throws -> SyncResult {

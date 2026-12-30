@@ -182,7 +182,17 @@ struct HistoryView: View {
                         status: ticket.verificationStatus, official: ticket.official,
                         verificationMessage: ticket.verificationMessage, ticket: ticket.officialTicket,
                         settlement: ticket.settlement, drawId: ticket.drawId, ticketId: ticket.id,
-                        lotteryCode: ticket.lotteryCode, issue: ticket.issue
+                        lotteryCode: ticket.lotteryCode, issue: ticket.issue,
+                        onVerified: { draw in
+                            guard selected?.id == ticket.id else { return }
+                            var updated = ticket
+                            updated.verificationStatus = draw.verificationStatus
+                            updated.verificationMessage = draw.verificationMessage
+                            updated.official = draw.official
+                            updated.officialTicket = draw.officialTicket
+                            updated.settlement = draw.settlement
+                            selected = updated
+                        }
                     ) { result in
                         if selected?.id == ticket.id, let updated = result.ticket { selected = updated }
                     }

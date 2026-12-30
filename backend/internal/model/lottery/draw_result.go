@@ -14,13 +14,16 @@ type OfficialPrize struct {
 }
 
 type OfficialDraw struct {
-	Source        string                   `json:"source"`
-	CheckedAt     time.Time                `json:"checkedAt"`
-	RedNumbers    string                   `json:"redNumbers"`
-	BlueNumbers   string                   `json:"blueNumbers"`
-	Prizes        map[string]OfficialPrize `json:"prizes"`
-	Differences   []string                 `json:"differences"`
-	RefreshFailed bool                     `json:"refreshFailed"`
+	// 同日公告的期号与本地不同时仅作为更正候选，确认前不参与判奖。
+	CorrectedIssue string                   `json:"correctedIssue,omitempty"`
+	CorrectionDate string                   `json:"correctionDate,omitempty"`
+	Source         string                   `json:"source"`
+	CheckedAt      time.Time                `json:"checkedAt"`
+	RedNumbers     string                   `json:"redNumbers"`
+	BlueNumbers    string                   `json:"blueNumbers"`
+	Prizes         map[string]OfficialPrize `json:"prizes"`
+	Differences    []string                 `json:"differences"`
+	RefreshFailed  bool                     `json:"refreshFailed"`
 }
 
 // 每个账号按彩种和规范期号保存自己确认的官方公告，后续同步不改写此快照。

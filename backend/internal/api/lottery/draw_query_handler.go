@@ -53,7 +53,7 @@ func drawQueryOptions(c *fiber.Ctx) lotteryService.DrawQueryOptions {
 	}
 }
 
-// @Summary 按历史开奖筛选条件分组待核对、不可用和奖级不完整记录
+// @Summary 按历史开奖筛选条件生成核对批次
 // @Tags lottery
 // @Produce json
 // @Security BearerAuth
@@ -74,24 +74,25 @@ func PlanVerificationBatches(c *fiber.Ctx) error {
 	return response.Success(c, batches)
 }
 
-// @Summary 批量核对同一彩种最多 30 期，不改变账号结算来源
+// @Summary 批量核对同一彩种最多 30 期，可自动采用官方结果并重算当前账号
 // @Tags lottery
 // @Accept json
 // @Produce json
 // @Security BearerAuth
-// @Param request body lotteryService.VerificationBatch true "待核对记录 ID"
+// @Param request body lotteryService.VerificationBatch true "待核对记录 ID 和是否自动应用官方结果 applyOfficial"
 // @Success 200 {object} VerificationBatchResponse
 // @Failure 400 {object} ErrorResponse
 // @Router /lotteries/draws/verify-batch [post]
 func VerifyDrawBatch(c *fiber.Ctx) error {
-	if _, err := currentUserID(c); err != nil {
+	userID, err := currentUserID(c)
+	if err != nil {
 		return err
 	}
 	var batch lotteryService.VerificationBatch
 	if err := c.BodyParser(&batch); err != nil {
 		return response.Error(c, "无效的批量核对参数", fiber.StatusBadRequest)
 	}
-	counts, err := lotteryService.VerifyDrawBatch(c.Context(), batch)
+	counts, err := lotteryService.VerifyDrawBatch(c.Context(), batch, userID)
 	if errors.Is(err, lotteryService.ErrInvalidVerificationBatch) {
 		return response.Error(c, err.Error(), fiber.StatusBadRequest)
 	}
@@ -106,6 +107,7 @@ func VerifyDrawBatch(c *fiber.Ctx) error {
 // @Produce json
 // @Security BearerAuth
 // @Param id path string true "开奖记录 ID"
+// @Param ticketId query string false "历史票据 ID，用于复算当前账号的单票差异"
 // @Success 200 {object} VerifiedDrawResponse
 // @Failure 400 {object} ErrorResponse
 // @Failure 500 {object} ErrorResponse
@@ -123,6 +125,19 @@ func VerifyDraw(c *fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
+	if ticketID := c.Query("ticketId"); ticketID != "" {
+		id, err := uuid.Parse(ticketID)
+		if err != nil {
+			return response.Error(c, "票据 ID 无效", fiber.StatusBadRequest)
+		}
+		err = lotteryService.AttachTicketPreview(userID, id, draw)
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return response.Error(c, "票据与开奖不匹配，请刷新后重试", fiber.StatusNotFound)
+		}
+		if err != nil {
+			return err
+		}
+	}
 	if err := lotteryService.AttachSettlement(userID, draw); err != nil {
 		return err
 	}
@@ -135,7 +150,7 @@ func VerifyDraw(c *fiber.Ctx) error {
 // @Produce json
 // @Security BearerAuth
 // @Param id path string true "开奖记录 ID"
-// @Param request body lotteryService.SettlementRequest true "采用官方时需提交当前公告 checkedAt，恢复接口时使用 jisuapi"
+// @Param request body lotteryService.SettlementRequest true "采用官方时提交公告 checkedAt，错期时同时提交 correctedIssue，恢复接口使用 jisuapi"
 // @Success 200 {object} SettlementResponse
 // @Failure 400 {object} ErrorResponse
 // @Failure 404 {object} ErrorResponse

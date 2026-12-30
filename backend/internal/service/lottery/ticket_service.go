@@ -441,7 +441,7 @@ func buildTicketDetail(tx *gorm.DB, ticket model.Ticket) (*TicketDetail, error) 
 		detail.VerificationMessage = draw.VerificationMessage
 		detail.VerificationStatus = draw.VerificationStatus
 		detail.Official = draw.Official
-		if draw.Official != nil && !draw.Official.RefreshFailed {
+		if draw.Official != nil && !draw.Official.RefreshFailed && draw.Official.CorrectedIssue == "" {
 			detail.OfficialTicket = compareTicket(ticket, draw.Official)
 		}
 		selected, err := selectedOfficial(tx, ticket.UserID, ticket.LotteryCode, ticket.Issue)

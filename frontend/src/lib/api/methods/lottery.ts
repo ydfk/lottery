@@ -54,15 +54,16 @@ export function planVerificationBatches(filters: DrawResultFilters) {
 }
 
 export function verifyDrawBatch(ids: string[]) {
-  return apiPost<VerificationCounts>("/api/lotteries/draws/verify-batch", { ids });
+  return apiPost<VerificationCounts>("/api/lotteries/draws/verify-batch", { ids, applyOfficial: true });
 }
 
 export function settleDraw(id: string, request: SettlementRequest) {
   return apiPost<SettlementResult, SettlementRequest>(`/api/lotteries/draws/${id}/settlement`, request);
 }
 
-export function verifyDraw(id: string) {
-  return apiPost<DrawResult>(`/api/lotteries/draws/${id}/verify`);
+export function verifyDraw(id: string, ticketId?: string) {
+  const query = ticketId ? `?ticketId=${encodeURIComponent(ticketId)}` : "";
+  return apiPost<DrawResult>(`/api/lotteries/draws/${id}/verify${query}`);
 }
 
 export function getTickets() {

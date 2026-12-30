@@ -61,7 +61,9 @@ func issueConflict(draw model.DrawResult) string {
 func compareOfficial(draw model.DrawResult, official *model.OfficialDraw) string {
 	official.Differences = []string{}
 	difference := func(message string) { official.Differences = append(official.Differences, message) }
-	if conflict := issueConflict(draw); conflict != "" {
+	if official.CorrectedIssue != "" {
+		difference("官方期号为 " + official.CorrectedIssue + "，尚未应用更正。")
+	} else if conflict := issueConflict(draw); conflict != "" {
 		difference(conflict)
 	}
 	if formatNumbers(parseCSVNumbers(draw.RedNumbers)) != official.RedNumbers || formatNumbers(parseCSVNumbers(draw.BlueNumbers)) != official.BlueNumbers {
@@ -174,7 +176,12 @@ func verificationFailure(draw model.DrawResult, err error) string {
 
 func recordVerification(draw *model.DrawResult, attempted time.Time, official *model.OfficialDraw, err error) error {
 	draw.VerificationMessage = ""
-	if err == nil {
+	var proposal issueProposal
+	if errors.As(err, &proposal) {
+		draw.Official = &proposal.official
+		draw.VerificationStatus = compareOfficial(*draw, draw.Official)
+		draw.VerificationMessage = proposal.Error()
+	} else if err == nil {
 		draw.Official = official
 		draw.VerificationStatus = compareOfficial(*draw, official)
 	} else {

@@ -10,12 +10,18 @@ import (
 )
 
 // 票面有独立期号，不能跟着错误的开奖行整体改号。仅迁移开奖日吻合或由同账号推荐明确关联的票。
-func moveDatedPurchases(tx *gorm.DB, move historyCorrection) error {
+func moveDatedPurchases(tx *gorm.DB, move historyCorrection, owner *uuid.UUID, ticketID *uuid.UUID) error {
 	code := move.draw.LotteryCode
 	day := normalizeDateOnly(move.draw.DrawDate)
 	aliases := issueAliases(code, move.from)
+	records := func(query *gorm.DB) *gorm.DB {
+		if owner != nil {
+			query = query.Where("user_id = ?", *owner)
+		}
+		return query.Where("lottery_code = ? AND issue IN ?", code, aliases)
+	}
 	var recommendations []model.Recommendation
-	if err := tx.Where("lottery_code = ? AND issue IN ?", code, aliases).Find(&recommendations).Error; err != nil {
+	if err := tx.Scopes(records).Find(&recommendations).Error; err != nil {
 		return err
 	}
 	moved := map[uuid.UUID]uuid.UUID{}
@@ -23,7 +29,13 @@ func moveDatedPurchases(tx *gorm.DB, move historyCorrection) error {
 		if rec.DrawDate == nil || !normalizeDateOnly(*rec.DrawDate).Equal(day) {
 			continue
 		}
-		if err := tx.Model(&rec).Updates(map[string]any{"issue": move.to, "draw_date": move.draw.DrawDate}).Error; err != nil {
+		var existing int64
+		if rec.UserID != nil {
+			if err := tx.Model(&model.Recommendation{}).Where("user_id = ? AND lottery_code = ? AND issue IN ? AND historical_duplicate = ?", *rec.UserID, code, issueAliases(code, move.to), false).Count(&existing).Error; err != nil {
+				return err
+			}
+		}
+		if err := tx.Model(&rec).Updates(map[string]any{"issue": move.to, "draw_date": move.draw.DrawDate, "historical_duplicate": existing > 0}).Error; err != nil {
 			return err
 		}
 		if rec.UserID != nil {
@@ -31,7 +43,7 @@ func moveDatedPurchases(tx *gorm.DB, move historyCorrection) error {
 		}
 	}
 	var tickets []model.Ticket
-	if err := tx.Where("lottery_code = ? AND issue IN ?", code, aliases).Find(&tickets).Error; err != nil {
+	if err := tx.Scopes(records).Find(&tickets).Error; err != nil {
 		return err
 	}
 	for _, ticket := range tickets {
@@ -39,7 +51,7 @@ func moveDatedPurchases(tx *gorm.DB, move historyCorrection) error {
 			if !normalizeDateOnly(*ticket.ManualDrawDate).Equal(day) {
 				continue
 			}
-		} else {
+		} else if ticketID == nil || ticket.Id != *ticketID {
 			if ticket.RecommendationID == nil || ticket.UserID == nil {
 				continue
 			}

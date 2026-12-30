@@ -47,14 +47,14 @@ const statusClassMap: Record<string, string> = {
 
 interface TicketVerificationProps {
   verifyingId: string;
-  onVerify: (id: string) => void;
+  onVerify: (id: string, ticketId: string) => void;
 }
 
 function TicketVerificationButton({ ticket, verifyingId, onVerify }: TicketVerificationProps & { ticket: Ticket }) {
   const id = ticket.drawId;
   if (!id) return null;
   return (
-    <Button type="button" size="sm" variant="outline" disabled={!!verifyingId} onClick={() => onVerify(id)}>
+    <Button type="button" size="sm" variant="outline" disabled={!!verifyingId} onClick={() => onVerify(id, ticket.id)}>
       {verifyingId === id ? "核对中…" : ticket.official ? "再次核对" : "核对"}
     </Button>
   );

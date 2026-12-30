@@ -101,7 +101,7 @@ func TestBatchPlanFiltersAndLimits(t *testing.T) {
 	}
 	all, err := PlanVerificationBatches(DrawQueryOptions{})
 	if err != nil || len(all) != 4 {
-		t.Fatalf("应分开彩种和年份，跳过已完成记录 %v %v", all, err)
+		t.Fatalf("应分开彩种和年份，包含已核对和已有差异记录 %v %v", all, err)
 	}
 	one, err := PlanVerificationBatches(DrawQueryOptions{LotteryCode: "dlt", Issue: "2026035"})
 	if err != nil || len(one) != 1 || len(one[0].IDs) != 1 {
@@ -112,7 +112,7 @@ func TestBatchPlanFiltersAndLimits(t *testing.T) {
 		nil, make([]uuid.UUID, 31), {uuid.New()}, {one[0].IDs[0], batches[0].IDs[0]},
 		{batches[0].IDs[0], batches[1].IDs[1]}, {one[0].IDs[0], one[0].IDs[0]},
 	} {
-		if _, err := VerifyDrawBatch(t.Context(), VerificationBatch{IDs: ids}); !errors.Is(err, ErrInvalidVerificationBatch) {
+		if _, err := VerifyDrawBatch(t.Context(), VerificationBatch{IDs: ids}, ""); !errors.Is(err, ErrInvalidVerificationBatch) {
 			t.Fatalf("错误接受无效批次 %v", err)
 		}
 	}
@@ -141,7 +141,7 @@ func TestBatchUsesOneRequestAndNeverSubstitutesNearbyIssue(t *testing.T) {
 		}
 		return strings.Replace(welfareFixture, `"result":[`, `"result":[{"name":"双色球","code":"2026061","red":"01,02,03,04,05,06","blue":"07"},`, 1)
 	})
-	counts, err := VerifyDrawBatch(t.Context(), plan[0])
+	counts, err := VerifyDrawBatch(t.Context(), plan[0], "")
 	if err != nil || calls != 1 || *counts != (VerificationCounts{Partial: 1, Mismatch: 1, Unavailable: 1, Skipped: 1}) {
 		t.Fatalf("批量统计错误 %+v %v", counts, err)
 	}

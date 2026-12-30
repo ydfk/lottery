@@ -10,20 +10,22 @@ import (
 
 type Recommendation struct {
 	base.BaseModel
-	UserID        *uuid.UUID            `gorm:"type:uuid;index" json:"-"`
-	LotteryCode   string                `gorm:"index;size:32" json:"lotteryCode"`
-	Issue         string                `gorm:"index;size:32" json:"issue"`
-	DrawDate      *time.Time            `json:"drawDate"`
-	Provider      string                `gorm:"size:32" json:"provider"`
-	Model         string                `gorm:"size:128" json:"model"`
-	Strategy      string                `gorm:"size:64" json:"strategy"`
-	PromptVersion string                `gorm:"size:64" json:"promptVersion"`
-	Summary       string                `gorm:"type:text" json:"summary"`
-	Basis         string                `gorm:"type:text" json:"basis"`
-	RawPayload    string                `gorm:"type:text" json:"rawPayload"`
-	CheckedAt     *time.Time            `json:"checkedAt"`
-	PrizeAmount   float64               `json:"prizeAmount"`
-	Entries       []RecommendationEntry `json:"entries"`
+	// 旧排期修复时同一账号可能已有本期推荐，保留两份历史及其关联票据。
+	HistoricalDuplicate bool                  `gorm:"not null;default:false" json:"-"`
+	UserID              *uuid.UUID            `gorm:"type:uuid;index" json:"-"`
+	LotteryCode         string                `gorm:"index;size:32" json:"lotteryCode"`
+	Issue               string                `gorm:"index;size:32" json:"issue"`
+	DrawDate            *time.Time            `json:"drawDate"`
+	Provider            string                `gorm:"size:32" json:"provider"`
+	Model               string                `gorm:"size:128" json:"model"`
+	Strategy            string                `gorm:"size:64" json:"strategy"`
+	PromptVersion       string                `gorm:"size:64" json:"promptVersion"`
+	Summary             string                `gorm:"type:text" json:"summary"`
+	Basis               string                `gorm:"type:text" json:"basis"`
+	RawPayload          string                `gorm:"type:text" json:"rawPayload"`
+	CheckedAt           *time.Time            `json:"checkedAt"`
+	PrizeAmount         float64               `json:"prizeAmount"`
+	Entries             []RecommendationEntry `json:"entries"`
 }
 
 type RecommendationEntry struct {

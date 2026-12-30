@@ -529,6 +529,7 @@ func findExistingRecommendationWithDB(database *gorm.DB, userID uuid.UUID, code 
 	recommendation := model.Recommendation{}
 	err := database.Preload("Entries").
 		Where("user_id = ? AND lottery_code = ? AND issue = ?", userID, code, issue).
+		Order("historical_duplicate asc").
 		Order("created_at asc").
 		Order("id asc").
 		First(&recommendation).Error

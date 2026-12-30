@@ -19,7 +19,7 @@ test("停止后等待当前批次完成，刷新结果且不发送下一批", as
   vi.mocked(verifyDrawBatch).mockImplementation(
     () =>
       new Promise((resolve) => {
-        finish = () => resolve({ matched: 0, mismatch: 0, partial: 0, unavailable: 1, skipped: 0 });
+        finish = () => resolve({ matched: 0, mismatch: 0, partial: 0, unavailable: 1, applied: 0, corrected: 0, notApplied: 0, skipped: 0 });
       })
   );
   function Harness() {
@@ -42,6 +42,7 @@ test("停止后等待当前批次完成，刷新结果且不发送下一批", as
     finish();
     expect(await screen.findByText(/已停止 1 \/ 2 期.*不可用 1/)).toBeInTheDocument();
     expect(refresh).toHaveBeenCalledOnce();
+    expect(confirm).not.toHaveBeenCalled();
     expect(verifyDrawBatch).toHaveBeenCalledTimes(1);
   } finally {
     confirm.mockRestore();

@@ -13,6 +13,7 @@ import (
 )
 
 type DrawHistoryItem struct {
+	OfficialTicket      *OfficialTicket     `json:"officialTicket,omitempty"`
 	Settlement          *SettlementInfo     `json:"settlement,omitempty"`
 	VerificationMessage string              `json:"verificationMessage,omitempty"`
 	VerificationStatus  string              `json:"verificationStatus,omitempty"`

@@ -6,6 +6,8 @@ struct OfficialDraw: Codable, Sendable {
         let singleBonus: Double
     }
 
+    var correctedIssue: String?
+    var correctionDate: String?
     let source: String
     let checkedAt: String
     let redNumbers: String
@@ -52,8 +54,8 @@ struct VerificationLabel: View {
 
     private var shortTitle: String {
         if settlement?.changed == true { return "公告更新" }
-        if warning { return "有差异" }
         if settlement != nil { return "官方结算" }
+        if warning { return "有差异" }
         switch status ?? .pending {
         case .pending: return "待核对"
         case .matched: return "已核对"
@@ -66,8 +68,9 @@ struct VerificationLabel: View {
     var body: some View {
         let title = ticket?.different == true ? "中奖结果有差异" : (status ?? .pending).title
         let fullTitle = settlement == nil ? title : title + (settlement?.changed == true ? " · 公告已更新" : " · 已按官方结算")
-        let icon = warning ? "exclamationmark.triangle.fill" : status == .matched ? "checkmark.seal.fill" : "clock"
-        let tint: Color = warning ? .red : settlement?.changed == true ? .orange : status == .matched ? LotteryPalette.jade : .secondary
+        let adopted = compact && settlement?.changed == false
+        let icon = adopted ? "checkmark.seal.fill" : warning ? "exclamationmark.triangle.fill" : status == .matched ? "checkmark.seal.fill" : "clock"
+        let tint: Color = adopted ? LotteryPalette.jade : warning ? .red : settlement?.changed == true ? .orange : status == .matched ? LotteryPalette.jade : .secondary
 
         HStack(spacing: 3) {
             Image(systemName: icon)
@@ -95,6 +98,7 @@ struct OfficialVerificationView: View {
     var ticketId: String?
     let lotteryCode: String
     let issue: String
+    let onVerified: (DrawResult) -> Void
     let onSettled: (SettlementResult) -> Void
 
     var body: some View {
@@ -130,7 +134,7 @@ struct OfficialVerificationView: View {
             if let drawId {
                 SettlementControl(
                     drawId: drawId, ticketId: ticketId, lotteryCode: lotteryCode, issue: issue,
-                    official: official, settlement: settlement, onSettled: onSettled
+                    official: official, settlement: settlement, onVerified: onVerified, onSettled: onSettled
                 )
             }
         } header: {
@@ -149,10 +153,13 @@ private struct SettlementControl: View {
     let issue: String
     let official: OfficialDraw?
     let settlement: SettlementInfo?
+    let onVerified: (DrawResult) -> Void
     let onSettled: (SettlementResult) -> Void
 
     @State private var showConfirmation = false
     @State private var restoring = false
+    @State private var verifying = false
+    @State private var proposed: OfficialDraw?
     @State private var saving = false
     @State private var errorMessage: String?
     @State private var completed: String?
@@ -164,6 +171,10 @@ private struct SettlementControl: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            Button(verifying ? "核对中…" : "官方核对", systemImage: "checkmark.seal") {
+                Task { await verify() }
+            }
+            .buttonStyle(.bordered)
             if let settlement {
                 Text("当前按官方结算 · \(LotteryFormatters.displayDateTime(settlement.checkedAt))")
                     .font(.footnote.weight(.medium))
@@ -174,8 +185,9 @@ private struct SettlementControl: View {
                 }
             }
             if let official, !official.refreshFailed, supported, !official.prizes.isEmpty,
-               settlement == nil || settlement?.changed == true {
+               official.correctedIssue != nil || settlement == nil || settlement?.changed == true {
                 Button(settlement == nil ? "以官方为准" : "采用最新公告") {
+                    proposed = official
                     restoring = false
                     showConfirmation = true
                 }
@@ -183,6 +195,7 @@ private struct SettlementControl: View {
             }
             if settlement != nil {
                 Button("恢复接口结算") {
+                    proposed = nil
                     restoring = true
                     showConfirmation = true
                 }
@@ -192,7 +205,7 @@ private struct SettlementControl: View {
             if let errorMessage { ErrorBanner(message: errorMessage) }
             if let completed { Text(completed).font(.footnote).foregroundStyle(.secondary) }
         }
-        .disabled(saving)
+        .disabled(saving || verifying)
         .confirmationDialog(
             "\(LotteryKind(rawValue: lotteryCode)?.name ?? lotteryCode)第 \(issue) 期",
             isPresented: $showConfirmation,
@@ -203,7 +216,31 @@ private struct SettlementControl: View {
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("将重算此账号本期全部票据和推荐，并更新中奖统计。可随时切换结算来源。")
+            if let corrected = proposed?.correctedIssue {
+                Text("\(proposed?.correctionDate ?? "") 官方为第 \(corrected) 期。是否更正对应票据和推荐的期号，并按官方结果重算奖金和统计？")
+            } else {
+                Text((proposed?.differences.prefix(3).joined(separator: "\n") ?? "") + "\n将重算此账号本期全部票据和推荐，并更新中奖统计。")
+            }
+        }
+    }
+
+    private func verify() async {
+        guard !verifying, !saving, let api = session.api else { return }
+        verifying = true
+        completed = nil
+        errorMessage = nil
+        defer { verifying = false }
+        do {
+            let updated = try await api.verifyDraw(id: drawId, ticketId: ticketId)
+            onVerified(updated)
+            session.ticketHistoryRevision += 1
+            if supported, updated.shouldConfirmOfficial {
+                proposed = updated.official
+                restoring = false
+                showConfirmation = true
+            }
+        } catch {
+            errorMessage = error.localizedDescription
         }
     }
 
@@ -216,8 +253,9 @@ private struct SettlementControl: View {
         do {
             let payload = SettlementPayload(
                 source: restoring ? "jisuapi" : "official",
-                checkedAt: restoring ? nil : official?.checkedAt,
-                ticketId: ticketId
+                checkedAt: restoring ? nil : proposed?.checkedAt,
+                ticketId: ticketId,
+                correctedIssue: restoring ? nil : proposed?.correctedIssue
             )
             let result = try await api.settleDraw(id: drawId, payload: payload)
             onSettled(result)
@@ -226,5 +264,13 @@ private struct SettlementControl: View {
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+}
+
+extension DrawResult {
+    var shouldConfirmOfficial: Bool {
+        guard let official, !official.refreshFailed, !official.prizes.isEmpty else { return false }
+        return official.correctedIssue != nil || settlement?.changed == true ||
+            ((verificationStatus == .mismatch || officialTicket?.different == true) && settlement == nil)
     }
 }

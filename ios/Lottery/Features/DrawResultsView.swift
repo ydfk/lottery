@@ -115,16 +115,7 @@ struct DrawResultsView: View {
             Task { await model.load(using: session.api, reset: true) }
         }
         .sheet(item: $selectedDraw) { draw in
-            DrawDetailView(draw: draw, onVerify: {
-                guard let api = session.api else { throw APIError.invalidResponse }
-                let updated = try await api.verifyDraw(id: draw.id)
-                if let status = model.query.verificationStatus, status != updated.verificationStatus {
-                    await model.load(using: api, reset: true)
-                } else if let index = model.items.firstIndex(where: { $0.id == updated.id }) {
-                    model.items[index] = updated
-                }
-                return updated
-            }) { current in
+            DrawDetailView(draw: draw) { current in
                 let updated = await model.complete(current, using: session.api)
                 if updated != nil { trendRefreshID = UUID() }
                 return updated
@@ -347,12 +338,10 @@ private struct DrawDetailView: View {
     @State private var draw: DrawResult
     @State private var isCompleting = false
     @State private var errorMessage: String?
-    let onVerify: () async throws -> DrawResult
     let onComplete: (DrawResult) async -> DrawResult?
 
-    init(draw: DrawResult, onVerify: @escaping () async throws -> DrawResult, onComplete: @escaping (DrawResult) async -> DrawResult?) {
+    init(draw: DrawResult, onComplete: @escaping (DrawResult) async -> DrawResult?) {
         _draw = State(initialValue: draw)
-        self.onVerify = onVerify
         self.onComplete = onComplete
     }
 
@@ -366,7 +355,8 @@ private struct DrawDetailView: View {
                 }
                 OfficialVerificationView(
                     status: draw.verificationStatus, official: draw.official, verificationMessage: draw.verificationMessage,
-                    settlement: draw.settlement, drawId: draw.id, lotteryCode: draw.lotteryCode, issue: draw.issue
+                    settlement: draw.settlement, drawId: draw.id, lotteryCode: draw.lotteryCode, issue: draw.issue,
+                    onVerified: { draw = $0 }
                 ) { result in
                     draw = result.draw
                 }
@@ -417,16 +407,6 @@ private struct DrawDetailView: View {
             .navigationTitle("开奖详情")
             .toolbar {
                 ToolbarItemGroup(placement: .bottomBar) {
-                    Button("官方核对", systemImage: "checkmark.seal") {
-                        Task {
-                            isCompleting = true
-                            errorMessage = nil
-                            defer { isCompleting = false }
-                            do { draw = try await onVerify() }
-                            catch { errorMessage = error.localizedDescription }
-                        }
-                    }
-                    .disabled(isCompleting)
                     if isCompleting { ProgressView() }
                     Button("补全", systemImage: "arrow.clockwise") {
                         Task {

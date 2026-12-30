@@ -72,12 +72,14 @@ func repairHistoricalIssues(tx *gorm.DB, def Definition) error {
 		counts[normalizeIssueByCode(def.Code, draw.Issue)]++
 	}
 	var pending []historyCorrection
+	conflicts := 0
 	for _, draw := range draws {
 		from, to := normalizeIssueByCode(def.Code, draw.Issue), providerIssue(draw)
 		if !validOfficialIssue(from) || to == "" || to == from {
 			continue
 		}
 		if counts[from] != 1 || historicalIssue(def, draw) != to {
+			conflicts++
 			if err := markHistoryConflict(tx, draw); err != nil {
 				return err
 			}
@@ -86,6 +88,7 @@ func repairHistoricalIssues(tx *gorm.DB, def Definition) error {
 		pending = append(pending, historyCorrection{draw, from, to})
 	}
 	affected := map[string]bool{}
+	repaired := 0
 	for len(pending) > 0 {
 		var blocked []historyCorrection
 		for _, move := range pending {
@@ -94,7 +97,7 @@ func repairHistoricalIssues(tx *gorm.DB, def Definition) error {
 				if err := moveHistoricalDraw(step, move); err != nil {
 					return err
 				}
-				return moveDatedPurchases(step, move)
+				return moveDatedPurchases(step, move, nil, nil)
 			})
 			if errors.Is(err, errHistoryConflict) || isUniqueConstraintError(err) {
 				blocked = append(blocked, move)
@@ -103,9 +106,11 @@ func repairHistoricalIssues(tx *gorm.DB, def Definition) error {
 			if err != nil {
 				return fmt.Errorf("修复 %s %s 到 %s: %w", def.Code, move.from, move.to, err)
 			}
+			repaired++
 			affected[move.from], affected[move.to] = true, true
 		}
 		if len(blocked) == len(pending) {
+			conflicts += len(blocked)
 			for _, move := range blocked {
 				if err := markHistoryConflict(tx, move.draw); err != nil {
 					return err
@@ -123,9 +128,7 @@ func repairHistoricalIssues(tx *gorm.DB, def Definition) error {
 			return fmt.Errorf("重算 %s %s: %w", def.Code, issue, err)
 		}
 	}
-	if len(affected) > 0 {
-		logger.Info("%s 历史错期修复及重算涉及 %d 个期号", def.Code, len(affected))
-	}
+	logger.Info("%s 历史错期检查完成，修复开奖 %d 条，重算涉及 %d 个期号，仍需核实 %d 条", def.Code, repaired, len(affected), conflicts)
 	return nil
 }
 
@@ -239,7 +242,9 @@ func repairResyncedPurchases(tx *gorm.DB, def Definition, draws []model.DrawResu
 			continue
 		}
 		delete(byDate, day)
-		err = tx.Transaction(func(step *gorm.DB) error { return moveDatedPurchases(step, historyCorrection{draw, from, to}) })
+		err = tx.Transaction(func(step *gorm.DB) error {
+			return moveDatedPurchases(step, historyCorrection{draw, from, to}, nil, nil)
+		})
 		if isUniqueConstraintError(err) {
 			logger.Warn("%s %s 已补拉开奖，票据或推荐存在重复，保留原记录", def.Code, from)
 			continue

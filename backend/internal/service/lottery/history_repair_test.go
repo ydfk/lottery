@@ -21,7 +21,7 @@ func setupHistoryRepair(t *testing.T) Definition {
 	}
 	for _, stmt := range []string{
 		"CREATE UNIQUE INDEX ticket_test ON tickets(user_id,lottery_code,issue,entry_signature)",
-		"CREATE UNIQUE INDEX rec_test ON recommendations(user_id,lottery_code,issue)",
+		"CREATE UNIQUE INDEX rec_test ON recommendations(user_id,lottery_code,issue) WHERE historical_duplicate = false",
 	} {
 		if err := db.DB.Exec(stmt).Error; err != nil {
 			t.Fatal(err)
@@ -238,5 +238,69 @@ func TestHistoryRepairNumericIssueAndInvalidNumbers(t *testing.T) {
 	draw.RawPayload = `{"issueno":2026150}`
 	if historicalIssue(def, draw) != "2026150" {
 		t.Fatal("原始数字期号应与已有日期和休市日历交叉核实")
+	}
+}
+
+func TestHistoryRepairDLTRecommendationCollision(t *testing.T) {
+	setupHistoryRepair(t)
+	def, _ := GetDefinition("dlt")
+	def.DrawSchedule = DrawScheduleSettings{Weekdays: []int{1, 3, 6}, Time: "21:30", AnchorIssue: "2026030", AnchorDate: "2026-03-23"}
+	owner := uuid.New()
+	for n := 113; n <= 149; n++ {
+		to, from := fmt.Sprintf("2026%03d", n), fmt.Sprintf("2026%03d", n+1)
+		day, ok, err := resolveLocalDrawByIssue(def, to)
+		if err != nil || !ok {
+			t.Fatal("排期异常", err)
+		}
+		draw := model.DrawResult{LotteryCode: "dlt", Issue: from, DrawDate: day, RedNumbers: "01,02,03,04,05", BlueNumbers: "06,07",
+			RawPayload: fmt.Sprintf(`{"issueno":"%s","opendate":"%s","number":"01 02 03 04 05","refernumber":"06 07"}`, to[2:], day.Format(time.DateOnly))}
+		if n == 140 {
+			continue
+		}
+		if n == 113 || n == 141 {
+			if err := db.DB.Create(&model.Recommendation{LotteryCode: "dlt", Issue: to, UserID: &owner, DrawDate: &day}).Error; err != nil {
+				t.Fatal(err)
+			}
+			if n == 141 {
+				existing := draw
+				existing.Issue = to
+				if err := db.DB.Create(&existing).Error; err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		if err := db.DB.Create(&draw).Error; err != nil {
+			t.Fatal(err)
+		}
+		rec := model.Recommendation{LotteryCode: "dlt", Issue: from, UserID: &owner, DrawDate: &day, Entries: []model.RecommendationEntry{{RedNumbers: "11,12,13,14,15", BlueNumbers: "06,07"}}}
+		if err := db.DB.Create(&rec).Error; err != nil {
+			t.Fatal(err)
+		}
+		ticket := model.Ticket{UserID: &owner, LotteryCode: "dlt", Issue: from, RecommendationID: &rec.Id, Entries: []model.TicketEntry{{RedNumbers: "11,12,13,14,15", BlueNumbers: "06,07", Multiple: 3}}}
+		if err := db.DB.Create(&ticket).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for run := 0; run < 2; run++ {
+		if err := normalizeLocalScheduleDates(def); err != nil {
+			t.Fatal(err)
+		}
+		var records []model.Recommendation
+		if err := db.DB.Find(&records).Error; err != nil || len(records) != 38 {
+			t.Fatalf("推荐丢失 %d %v", len(records), err)
+		}
+		var tickets []model.Ticket
+		if err := db.DB.Find(&tickets).Error; err != nil || len(tickets) != 36 {
+			t.Fatal("票数异常", err)
+		}
+		for _, ticket := range tickets {
+			var rec model.Recommendation
+			if err := db.DB.First(&rec, "id = ?", ticket.RecommendationID).Error; err != nil || rec.Issue != ticket.Issue || rec.PrizeAmount != 5 || ticket.PrizeAmount != 15 || ticket.Issue == "2026150" {
+				t.Fatalf("推荐或票据仍错位 %+v %+v %v", ticket, rec, err)
+			}
+		}
+		if stats := loadDashboardStats("", owner.String()); stats.TotalPrize != 540 || stats.WonTickets != 36 {
+			t.Fatalf("连锁错期统计异常 %+v", stats)
+		}
 	}
 }

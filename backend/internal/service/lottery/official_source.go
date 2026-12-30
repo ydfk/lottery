@@ -118,6 +118,13 @@ type officialEntry struct {
 
 type officialPage map[string]officialEntry
 
+type issueProposal struct {
+	officialIssueConflict
+	official model.OfficialDraw
+}
+
+func (p issueProposal) Unwrap() error { return p.officialIssueConflict }
+
 type officialIssueConflict string
 
 func (conflict officialIssueConflict) Error() string { return string(conflict) }
@@ -152,7 +159,14 @@ func (page officialPage) lookup(draw model.DrawResult) (*model.OfficialDraw, err
 			if other.RedNumbers == formatNumbers(parseCSVNumbers(draw.RedNumbers)) && other.BlueNumbers == formatNumbers(parseCSVNumbers(draw.BlueNumbers)) {
 				comparison = "一致"
 			}
-			return nil, officialIssueConflict(fmt.Sprintf("本地为第 %s 期，%s 官方公告为第 %s 期，开奖号码%s。请核实票面期号后按官方期号同步，未跨期判奖。", issue, date, onDate, comparison))
+			conflict := officialIssueConflict(fmt.Sprintf("本地为第 %s 期，%s 官方公告为第 %s 期，开奖号码%s。", issue, date, onDate, comparison))
+			if len(other.Prizes) == 0 || onDate[:4] != date[:4] {
+				return nil, conflict
+			}
+			candidate := *other
+			candidate.CorrectedIssue = onDate
+			candidate.CorrectionDate = date
+			return nil, issueProposal{conflict, candidate}
 		}
 	}
 	entry, ok := page[issue]

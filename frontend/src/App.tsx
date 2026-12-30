@@ -3,7 +3,7 @@ import { History, LayoutDashboard, List, ReceiptText, ScrollText, Sparkles } fro
 import { toast } from "sonner";
 import { AuthPanel } from "@/components/lottery/auth-panel";
 import { DashboardPanel } from "@/components/lottery/dashboard-panel";
-import { verificationLabels } from "@/components/lottery/official-verification";
+import { confirmOfficialResult, verificationLabels } from "@/components/lottery/official-verification";
 import { DrawResultsPanel } from "@/components/lottery/draw-results-panel";
 import {
   LotteryDisplayModeToggle,
@@ -865,10 +865,18 @@ export default function App() {
     }
   }
 
-  async function handleVerifyDraw(draw: Pick<DrawResultItem, "id">) {
+  async function handleVerifyDraw(draw: Pick<DrawResultItem, "id">, ticketId?: string) {
     setDrawCompletePendingId(draw.id);
     try {
-      const updated = await verifyDraw(draw.id);
+      const updated = await verifyDraw(draw.id, ticketId);
+      const { official, settlement } = updated;
+      if (official && (updated.verificationStatus === "mismatch" || updated.officialTicket?.different || settlement?.changed) &&
+          (official.correctedIssue || !settlement || settlement.changed) && confirmOfficialResult(updated)) {
+        const result = await changeSettlement(draw.id, {
+          source: "official", checkedAt: official.checkedAt, correctedIssue: official.correctedIssue, ticketId,
+        });
+        if (result) return result.draw;
+      }
       if (updated.verificationMessage) {
         toast.warning(updated.verificationMessage);
       } else if (updated.verificationStatus) {
@@ -1166,12 +1174,7 @@ export default function App() {
           onSyncIssue={(lotteryCode, issue) => void handleSyncDrawIssue(lotteryCode, issue)}
           onSettle={changeSettlement}
           onVerifyDraw={handleVerifyDraw}
-          onBatchRefresh={async () => {
-            await Promise.all([
-              loadDrawResults(1, false, drawFilters),
-              loadHistoryTickets(1, false, historyFilters),
-            ]);
-          }}
+          onBatchRefresh={() => loadData(false)}
           onCompleteDraw={handleCompleteDrawInfo}
         />
       );
@@ -1191,7 +1194,7 @@ export default function App() {
         onSettle={changeSettlement}
         selectedTicket={selectedHistoryTicket}
         verifyingId={drawCompletePendingId}
-        onVerify={(id) => void handleVerifyDraw({ id })}
+        onVerify={(id, ticketId) => void handleVerifyDraw({ id }, ticketId)}
         recheckPending={recheckPending}
         deletePending={deletePending}
         onFiltersChange={handleHistoryFilterChange}

@@ -187,6 +187,7 @@ struct DrawResult: Codable, Identifiable, Sendable {
     let prizeDetails: [DrawPrize]
     var verificationStatus: VerificationStatus?
     var verificationMessage: String?
+    var officialTicket: OfficialTicket?
     var official: OfficialDraw?
     var settlement: SettlementInfo?
 }

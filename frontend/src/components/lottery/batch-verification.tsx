@@ -13,7 +13,7 @@ interface BatchVerificationProps {
 }
 
 function summary(counts: VerificationCounts) {
-  return `一致 ${counts.matched} · 差异 ${counts.mismatch} · 待补全 ${counts.partial} · 不可用 ${counts.unavailable} · 跳过 ${counts.skipped}`;
+  return `一致 ${counts.matched} · 差异 ${counts.mismatch} · 待补全 ${counts.partial} · 不可用 ${counts.unavailable} · 已应用 ${counts.applied}（更正期号 ${counts.corrected}） · 未应用 ${counts.notApplied} · 跳过 ${counts.skipped}`;
 }
 
 export function BatchVerification(props: BatchVerificationProps) {
@@ -41,6 +41,9 @@ export function BatchVerification(props: BatchVerificationProps) {
       mismatch: 0,
       partial: 0,
       unavailable: 0,
+      applied: 0,
+      corrected: 0,
+      notApplied: 0,
       skipped: 0,
     };
     let completed = 0;
@@ -56,21 +59,13 @@ export function BatchVerification(props: BatchVerificationProps) {
         setMessage("当前筛选范围内没有需要补查的记录。");
         return;
       }
-      if (
-        !window.confirm(
-          `核对当前筛选范围内全部 ${total} 期？共 ${batches.length} 批，包含尚未加载的记录。不会修改结算来源或奖金。离开开奖页将停止后续批次。`
-        )
-      ) {
-        setMessage("");
-        return;
-      }
       started = true;
       for (const batch of batches) {
         if (stopped.current) break;
         setMessage(`核对中 ${completed} / ${total} 期 · ${summary(counts)}`);
         const result = await verifyDrawBatch(batch.ids);
         for (const key of Object.keys(counts) as (keyof VerificationCounts)[]) {
-          counts[key] += result[key];
+          counts[key] += result[key] ?? 0;
         }
         completed += batch.ids.length;
         if (stopped.current || completed === total) break;
@@ -85,8 +80,8 @@ export function BatchVerification(props: BatchVerificationProps) {
       setMessage(`核对中断，已完成 ${completed} 期。${reason}`);
     } finally {
       if (mounted.current) {
-        if (started) await props.onRefresh();
         props.onRunningChange(false);
+        if (started) await props.onRefresh();
       }
     }
   }
@@ -112,7 +107,7 @@ export function BatchVerification(props: BatchVerificationProps) {
       )}
       <div className="text-sm text-slate-600" role="status">
         {message ||
-          "按当前筛选核对全部历史记录，仅处理待核对、官方数据暂不可用和奖级待补全的期次。"}
+          "核对当前筛选范围内所有期次，包括未加载的历史记录。自动按官方公告更正期号、重算当前账号奖金和统计。"}
       </div>
     </div>
   );

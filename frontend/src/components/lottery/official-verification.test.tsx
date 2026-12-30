@@ -100,7 +100,7 @@ test("历史票据的待核对入口使用开奖 ID，不触发重判或结算",
   const view = render(<HistoryPanel {...props} selectedTicket={null} />);
   expect(screen.getByText("待核对")).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "核对" }));
-  expect(onVerify).toHaveBeenCalledWith("my-draw");
+  expect(onVerify).toHaveBeenCalledWith("my-draw", "my-ticket");
   view.rerender(
     <HistoryPanel {...props} selectedTicket={{ ...item, verificationMessage: "请核实票面期号" }} />
   );
@@ -109,4 +109,28 @@ test("历史票据的待核对入口使用开奖 ID，不触发重判或结算",
   expect(onVerify).toHaveBeenCalledTimes(2);
   expect(onRecheckTicket).not.toHaveBeenCalled();
   expect(onSettle).not.toHaveBeenCalled();
+});
+
+test("错期显示双方期号，取消不改号，确认时携带公告时间和官方期号", async () => {
+  const user = userEvent.setup();
+  const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+  const onSettle = vi.fn();
+  const result = {
+    ...ticket,
+    issue: "2026152",
+    official: { ...official, correctedIssue: "2026150", correctionDate: "2026-12-29" },
+  };
+  try {
+    render(<VerificationDetails result={result} onSettle={onSettle} />);
+    const button = screen.getByRole("button", { name: "以官方为准" });
+    await user.click(button);
+    expect(confirm).toHaveBeenCalledWith(expect.stringMatching(/2026152[\s\S]*2026-12-29.*2026150/));
+    expect(onSettle).not.toHaveBeenCalled();
+    await user.click(button);
+    expect(onSettle).toHaveBeenCalledWith("my-draw", {
+      source: "official", checkedAt: official.checkedAt, correctedIssue: "2026150", ticketId: ticket.id,
+    });
+  } finally {
+    confirm.mockRestore();
+  }
 });

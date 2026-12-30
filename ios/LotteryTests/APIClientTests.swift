@@ -186,6 +186,21 @@ struct APIClientTests {
         #expect(result.official == nil)
     }
 
+    @Test("同日官方期号不同需确认，只有确认时才提交更正期号")
+    func confirmOfficialCorrection() throws {
+        let json = #"{"id":"one","createdAt":"","updatedAt":"","lotteryCode":"ssq","issue":"2026152","drawDate":"2026-12-29","redNumbers":"05,07,15,18,27,32","blueNumbers":"03","saleAmount":0,"prizePoolAmount":0,"source":"jisuapi","rawPayload":"","prizeDetails":[],"verificationStatus":"mismatch","official":{"source":"中国福彩网","correctedIssue":"2026150","correctionDate":"2026-12-29","redNumbers":"05,07,15,18,27,32","blueNumbers":"03","checkedAt":"2026-12-30T12:00:00Z","prizes":{"一等奖":{"winnerCount":1,"singleBonus":5000000}},"differences":["期号不同"],"refreshFailed":false}}"#
+        let draw = try JSONDecoder().decode(DrawResult.self, from: Data(json.utf8))
+        #expect(draw.shouldConfirmOfficial)
+        let payload = SettlementPayload(source: "official", checkedAt: draw.official?.checkedAt, ticketId: "ticket", correctedIssue: draw.official?.correctedIssue)
+        let body = try JSONSerialization.jsonObject(with: JSONEncoder().encode(payload)) as? [String: String]
+        #expect(body?["correctedIssue"] == "2026150")
+        #expect(body?["checkedAt"] == draw.official?.checkedAt)
+        #expect(body?["ticketId"] == "ticket")
+        let failed = json.replacingOccurrences(of: #""refreshFailed":false"#, with: #""refreshFailed":true"#)
+        let expired = try JSONDecoder().decode(DrawResult.self, from: Data(failed.utf8))
+        #expect(!expired.shouldConfirmOfficial)
+    }
+
     @Test("官方核对返回差异和公告快照")
     func verifyDrawContract() async throws {
         let api = makeClient()

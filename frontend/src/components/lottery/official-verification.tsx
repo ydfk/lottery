@@ -20,9 +20,31 @@ export const verificationLabels: Record<VerificationStatus, string> = {
   unavailable: "官方数据暂不可用",
 };
 
+export function confirmOfficialResult(result: DrawResult | Ticket) {
+  const { official, lotteryCode, issue } = result;
+  if (!official || official.refreshFailed || !Object.keys(official.prizes).length) return false;
+  const heading = getLotteryDisplayName(lotteryCode) + "第 " + issue + " 期";
+  const correction = official.correctedIssue
+    ? `${official.correctionDate} 官方为第 ${official.correctedIssue} 期。确认更正对应票据和推荐的期号，并按官方公告重算奖金和统计？`
+    : "是否采用官方结果，重算此账号本期全部票据和推荐，并更新中奖统计？";
+  const trial = result.officialTicket;
+  const amount = trial?.different
+    ? [trial.isWinning ? `按官方复算，中奖金额 ${trial.prizeAmount == null ? "待公布" : "¥" + trial.prizeAmount.toFixed(2)}` : "按官方复算，未中奖"]
+    : [];
+  return window.confirm([heading, ...amount, ...official.differences.slice(0, 3), correction].join("\n"));
+}
+
 export function VerificationBadge({ result }: { result: OfficialVerification }) {
   const status = result.verificationStatus ?? "pending";
   const differing = result.officialTicket?.different;
+  const adopted = result.settlement && !result.settlement.changed && !result.official?.refreshFailed && !result.official?.correctedIssue;
+  if (adopted) {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-800">
+        <ShieldCheck className="size-3.5" aria-hidden />已按官方结算
+      </span>
+    );
+  }
   const warning = differing || status === "mismatch";
   const Icon = warning ? CircleAlert : status === "matched" ? ShieldCheck : Clock3;
   return (
@@ -64,21 +86,17 @@ export function VerificationDetails({
     official &&
     !official.refreshFailed &&
     Object.keys(official.prizes).length > 0 &&
-    (!settlement || settlement.changed);
+    (!settlement || settlement.changed || !!official.correctedIssue);
 
   async function changeSource(source: "official" | "jisuapi") {
     if (!onSettle || !drawId || saving) return;
-    const label = source === "official" ? "采用官方结果" : "恢复接口结算";
-    if (
-      !window.confirm(
-        `${getLotteryDisplayName(lotteryCode)}第 ${issue} 期确定${label}？将重算此账号本期全部票据和推荐，并更新中奖统计。可随时切换结算来源。`
-      )
-    )
-      return;
+    if (source === "official" ? !confirmOfficialResult(result) :
+      !window.confirm(`${getLotteryDisplayName(lotteryCode)}第 ${issue} 期确定恢复接口结算并重算奖金和统计？`)) return;
     setSaving(true);
     try {
       await onSettle(drawId, {
         source,
+        correctedIssue: source === "official" ? official?.correctedIssue : undefined,
         checkedAt: source === "official" ? official?.checkedAt : undefined,
         ticketId: "entries" in result ? result.id : undefined,
       });
