@@ -141,7 +141,7 @@ extension APIClient {
         try await request("lotteries/\(code)/recommendations/\(id)", method: "DELETE")
     }
 
-    func tickets(page: Int, lottery: String, status: String, sort: String) async throws -> TicketPage {
+    func tickets(page: Int, lottery: String, status: String, sort: String, mismatchOnly: Bool = false) async throws -> TicketPage {
         var query = [
             URLQueryItem(name: "page", value: String(page)),
             URLQueryItem(name: "pageSize", value: "20"),
@@ -149,6 +149,7 @@ extension APIClient {
         ]
         if !lottery.isEmpty { query.append(URLQueryItem(name: "lotteryCode", value: lottery)) }
         if !status.isEmpty { query.append(URLQueryItem(name: "status", value: status)) }
+        if mismatchOnly { query.append(URLQueryItem(name: "mismatchOnly", value: "true")) }
         return try await request("lotteries/tickets/history", query: query)
     }
 

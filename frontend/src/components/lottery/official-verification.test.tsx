@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { vi } from "vitest";
 import { HistoryPanel } from "@/components/lottery/history-panel";
 import { hasOutcomeConflict, VerificationDetails, verificationText } from "@/components/lottery/official-verification";
+import { getTicketHistory } from "@/lib/api/methods/lottery";
 import type { Ticket } from "@/types/lottery";
 
 const official = {
@@ -131,6 +132,16 @@ test("历史票据的待核对入口使用开奖 ID，不触发重判或结算",
   };
   const view = render(<HistoryPanel {...props} selectedTicket={null} />);
   expect(screen.getByRole("button", { name: "批量核对" })).toBeEnabled();
+  for (const displayMode of ["web", "app"] as const) {
+    const filters = { ...props.filters, lotteryCode: "ssq", status: "won" };
+    view.rerender(<HistoryPanel {...props} filters={filters} displayMode={displayMode} selectedTicket={null} />);
+    await user.click(screen.getByRole("button", { name: "只看不一致", pressed: false }));
+    expect(props.onFiltersChange).toHaveBeenLastCalledWith({ ...filters, mismatchOnly: true });
+    view.rerender(<HistoryPanel {...props} displayMode={displayMode} filters={{ ...filters, mismatchOnly: true }} selectedTicket={null} />);
+    await user.click(screen.getByRole("button", { name: "只看不一致", pressed: true }));
+    expect(props.onFiltersChange).toHaveBeenLastCalledWith({ ...filters, mismatchOnly: false });
+  }
+  view.rerender(<HistoryPanel {...props} selectedTicket={null} />);
   expect(screen.getByText("待核对")).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "核对" }));
   expect(onVerify).toHaveBeenCalledWith("my-draw", "my-ticket");
@@ -151,7 +162,7 @@ test("历史票据的待核对入口使用开奖 ID，不触发重判或结算",
   })));
   vi.stubGlobal("fetch", request);
   try {
-    view.rerender(<HistoryPanel {...props} selectedTicket={null} tickets={[item, { ...item, id: "second" },
+    view.rerender(<HistoryPanel {...props} filters={{ ...props.filters, mismatchOnly: true }} selectedTicket={null} tickets={[item, { ...item, id: "second" },
       { ...item, id: "third", issue: "2026089", drawId: "other-draw" }]} />);
     await user.click(screen.getByRole("checkbox", { name: "全选当前页期次" }));
     await user.click(screen.getByRole("checkbox", { name: /2026089/ }));
@@ -159,6 +170,7 @@ test("历史票据的待核对入口使用开奖 ID，不触发重判或结算",
     await user.click(screen.getByRole("button", { name: "批量核对" }));
     expect(await screen.findByText(/已完成 1 \/ 1 期.*未中奖 1 期/)).toBeVisible();
     expect(request.mock.calls[0][0]).toContain("purchasedOnly=true");
+    expect(request.mock.calls[0][0]).toContain("mismatchOnly=true");
     expect(JSON.parse(request.mock.calls[1][1].body)).toEqual({ ids: ["my-draw"], applyOfficial: true });
     expect(props.onBatchRefresh).toHaveBeenCalledOnce();
   } finally {
@@ -203,4 +215,19 @@ test("已经采用官方结果的票据仍优先展示两方中奖差异", () =>
     .toBe("一致 · 均中奖 ¥ 15.00");
   expect(verificationText({ ...verified, officialTicket: { ...trial, different: false, jisu: { isWinning: true } } }))
     .toContain("极速中奖，奖金待确认 / 官方中奖 ¥ 10.00");
+});
+
+test("历史翻页携带差异筛选，取消后恢复普通查询", async () => {
+  const request = vi.fn(async (_url: string) => new Response(JSON.stringify({ flag: true, data: { items: [] } })));
+  vi.stubGlobal("fetch", request);
+  try {
+    const filters = { lotteryCode: "dlt", status: "won", sort: "latest" };
+    await getTicketHistory(2, 20, { ...filters, mismatchOnly: true });
+    expect(request.mock.calls[0][0]).toContain("page=2");
+    expect(request.mock.calls[0][0]).toContain("mismatchOnly=true");
+    await getTicketHistory(1, 20, filters);
+    expect(request.mock.calls[1][0]).not.toContain("mismatchOnly");
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

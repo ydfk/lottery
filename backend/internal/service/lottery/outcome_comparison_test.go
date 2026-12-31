@@ -45,6 +45,10 @@ func TestBatchRetainsSourceComparisonAfterSettlement(t *testing.T) {
 				if err != nil || detail.Settlement == nil || detail.PrizeAmount != 10 {
 					t.Fatal("官方金额未入账", err)
 				}
+				history, err := QueryAllTickets(TicketQueryOptions{UserID: owner.String(), MismatchOnly: true})
+				if err != nil || history.Total != int64(tc.winningConflict+tc.amountConflict) {
+					t.Fatal("应用官方后，筛选应继续依据两边原始结果，未知奖金不算金额差异", err)
+				}
 				page, err := QueryDrawResults(DrawQueryOptions{UserID: owner.String()})
 				if err != nil || len(page.Items) != 1 {
 					t.Fatal(err)

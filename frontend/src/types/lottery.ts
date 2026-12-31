@@ -111,6 +111,7 @@ export interface DrawPrizeDetail {
 }
 
 export interface DrawResultFilters {
+  mismatchOnly?: boolean;
   purchasedOnly?: boolean;
   ticketStatus?: string;
   verificationStatus?: VerificationStatus;
@@ -233,6 +234,7 @@ export interface Ticket extends OfficialVerification {
 }
 
 export interface TicketHistoryFilters {
+  mismatchOnly?: boolean;
   lotteryCode: string;
   status: string;
   sort: string;

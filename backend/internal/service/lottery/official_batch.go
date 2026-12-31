@@ -58,7 +58,13 @@ func sameOfficialPage(start, end string) bool {
 func PlanVerificationBatches(options DrawQueryOptions) ([]VerificationBatch, error) {
 	var draws []model.DrawResult
 	query := applyDrawFilters(db.DB.Model(&model.DrawResult{}), options)
-	if options.PurchasedOnly {
+	if options.MismatchOnly {
+		matches, err := findHistoryMismatches(TicketQueryOptions{UserID: options.UserID, LotteryCode: options.LotteryCode, Status: options.TicketStatus})
+		if err != nil {
+			return nil, err
+		}
+		query = query.Where("id IN ?", matches.drawIDs)
+	} else if options.PurchasedOnly {
 		owner, err := parseRequiredUserID(options.UserID)
 		if err != nil {
 			return nil, err

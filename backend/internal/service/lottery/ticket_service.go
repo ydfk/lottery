@@ -58,12 +58,13 @@ type TicketRecommendationEntry struct {
 }
 
 type TicketQueryOptions struct {
-	UserID      string
-	Page        int
-	PageSize    int
-	LotteryCode string
-	Status      string
-	Sort        string
+	MismatchOnly bool
+	UserID       string
+	Page         int
+	PageSize     int
+	LotteryCode  string
+	Status       string
+	Sort         string
 }
 
 type TicketPageResult struct {
@@ -360,25 +361,22 @@ func QueryAllTickets(options TicketQueryOptions) (*TicketPageResult, error) {
 		pageSize = 50
 	}
 
-	query := currentUserScope(db.DB.Model(&model.Ticket{}), options.UserID)
-	if options.LotteryCode != "" {
-		query = query.Where("lottery_code = ?", options.LotteryCode)
-	}
-	if options.Status != "" {
-		query = query.Where("status = ?", options.Status)
+	query := currentUserScope(db.DB.Model(&model.Ticket{}), options.UserID).Scopes(applyTicketFilters(options))
+	if options.MismatchOnly {
+		matches, err := findHistoryMismatches(options)
+		if err != nil {
+			return nil, err
+		}
+		query = query.Where("id IN ?", matches.ticketIDs)
 	}
 
 	var total int64
 	if err := query.Count(&total).Error; err != nil {
 		return nil, err
 	}
-
 	tickets := make([]model.Ticket, 0)
-	if err := currentUserScope(db.DB.Preload("Entries"), options.UserID).
-		Scopes(applyTicketFilters(options), applyTicketSort(options.Sort)).
-		Offset((page - 1) * pageSize).
-		Limit(pageSize).
-		Find(&tickets).Error; err != nil {
+	if err := query.Preload("Entries").Scopes(applyTicketSort(options.Sort)).
+		Offset((page - 1) * pageSize).Limit(pageSize).Find(&tickets).Error; err != nil {
 		return nil, err
 	}
 
@@ -412,14 +410,15 @@ func applyTicketSort(sort string) func(*gorm.DB) *gorm.DB {
 	return func(query *gorm.DB) *gorm.DB {
 		switch sort {
 		case "oldest":
-			return query.Order("purchased_at asc").Order("created_at asc")
+			query = query.Order("purchased_at asc").Order("created_at asc")
 		case "prize_high":
-			return query.Order("prize_amount desc").Order("purchased_at desc")
+			query = query.Order("prize_amount desc").Order("purchased_at desc")
 		case "cost_high":
-			return query.Order("cost_amount desc").Order("purchased_at desc")
+			query = query.Order("cost_amount desc").Order("purchased_at desc")
 		default:
-			return query.Order("purchased_at desc").Order("created_at desc")
+			query = query.Order("purchased_at desc").Order("created_at desc")
 		}
+		return query.Order("id")
 	}
 }
 

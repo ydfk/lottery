@@ -92,12 +92,13 @@ struct APIClientTests {
                 throw APIError.invalidResponse
             }
             #expect(request.url?.path == "/api/lotteries/tickets/history")
+            #expect(components.queryItems?.contains(URLQueryItem(name: "mismatchOnly", value: "true")) == true)
             #expect(components.queryItems?.contains(URLQueryItem(name: "lotteryCode", value: "ssq")) == true)
             #expect(components.queryItems?.contains(URLQueryItem(name: "status", value: "won")) == true)
             let json = #"{"flag":true,"code":200,"data":{"items":[],"page":1,"pageSize":20,"total":0,"hasMore":false}}"#
             return Self.response(for: request, json: json)
         }
-        let result = try await api.tickets(page: 1, lottery: "ssq", status: "won", sort: "latest")
+        let result = try await api.tickets(page: 1, lottery: "ssq", status: "won", sort: "latest", mismatchOnly: true)
         #expect(result.items.isEmpty)
     }
 

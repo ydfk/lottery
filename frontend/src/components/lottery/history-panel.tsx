@@ -8,7 +8,7 @@ import {
   type MouseEvent,
 } from "react";
 import { format } from "date-fns";
-import { ArrowDownWideNarrow, ChevronDown, Pencil, SlidersHorizontal } from "lucide-react";
+import { ArrowDownWideNarrow, Check, ChevronDown, CircleAlert, Pencil, SlidersHorizontal } from "lucide-react";
 import { useBatchSelection, type BatchSelection } from "./batch-selection";
 import { BatchVerification } from "@/components/lottery/batch-verification";
 import { VerificationBadge } from "@/components/lottery/official-verification";
@@ -332,17 +332,39 @@ export function HistoryPanel(props: HistoryPanelProps) {
     <div className="space-y-6">
       <section className="min-w-0 rounded-[1.6rem] border border-white/60 bg-white/88 p-4 shadow-[0_16px_40px_rgba(15,23,42,0.08)] backdrop-blur">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Badge className="bg-slate-900 text-white hover:bg-slate-900">历史</Badge>
             <h2 className="text-base font-semibold text-slate-950">记录</h2>
             <span className="text-xs text-slate-500">{total} 条</span>
+            <button
+              type="button"
+              aria-pressed={!!filters.mismatchOnly}
+              disabled={batchRunning || !!props.verifyingId || recheckPending}
+              onClick={() => updateFilters({ ...filters, mismatchOnly: !filters.mismatchOnly })}
+              className="inline-flex min-h-10 shrink-0 items-center gap-1 rounded-full border border-slate-200 bg-white px-3 text-sm font-medium text-slate-700 transition hover:bg-slate-50 aria-pressed:border-rose-700 aria-pressed:bg-rose-700 aria-pressed:text-white disabled:opacity-50"
+            >
+              {filters.mismatchOnly ? (
+                <Check aria-hidden className="size-4" />
+              ) : (
+                <CircleAlert aria-hidden className="size-4 text-rose-700" />
+              )}
+              只看不一致
+            </button>
           </div>
           {props.onBatchRefresh && (
             <BatchVerification
               key={JSON.stringify(filters)}
               selection={selection}
-              scopeLabel={`仅核对已购票期次 · ${activeFilterLabels.join(" · ") || "全部购买历史"} · 共 ${total} 张票`}
-              filters={{ lotteryCode: filters.lotteryCode, ticketStatus: filters.status, purchasedOnly: true, issue: "", drawDate: "", sort: "latest" }}
+              scopeLabel={`仅核对已购票期次 · ${[...activeFilterLabels, filters.mismatchOnly && "只看不一致"].filter(Boolean).join(" · ") || "全部购买历史"} · 共 ${total} 张票`}
+              filters={{
+                lotteryCode: filters.lotteryCode,
+                ticketStatus: filters.status,
+                mismatchOnly: filters.mismatchOnly,
+                purchasedOnly: true,
+                issue: "",
+                drawDate: "",
+                sort: "latest",
+              }}
               running={batchRunning}
               onRunningChange={setBatchRunning}
               disabled={loading || loadingMore || !!props.verifyingId || !!recheckPending || !total}
@@ -442,7 +464,7 @@ export function HistoryPanel(props: HistoryPanelProps) {
                 })}
               </div>
 
-              {hasActiveFilters ? (
+              {hasActiveFilters || filters.mismatchOnly ? (
                 <button
                   type="button"
                   className="shrink-0 text-sm text-slate-500 transition hover:text-slate-900"
@@ -599,7 +621,7 @@ export function HistoryPanel(props: HistoryPanelProps) {
       ) : (
         <Card className="border-white/60 bg-white/85 backdrop-blur">
           <CardContent className="py-14 text-center text-sm text-slate-500">
-            当前筛选条件下没有历史记录。
+            {filters.mismatchOnly ? "当前范围内没有已核对出差异的票据。" : "当前筛选条件下没有历史记录。"}
           </CardContent>
         </Card>
       )}

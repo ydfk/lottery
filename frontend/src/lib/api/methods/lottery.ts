@@ -29,6 +29,7 @@ function drawQuery(filters: DrawResultFilters) {
   const query = new URLSearchParams({ sort: filters.sort || "latest" });
   if (filters.purchasedOnly) {
     query.set("purchasedOnly", "true");
+    if (filters.mismatchOnly) query.set("mismatchOnly", "true");
     if (filters.ticketStatus) query.set("ticketStatus", filters.ticketStatus);
   }
   if (filters.lotteryCode) {
@@ -90,6 +91,7 @@ export function getTicketHistory(page: number, pageSize: number, filters: Ticket
   if (filters.status) {
     query.set("status", filters.status);
   }
+  if (filters.mismatchOnly) query.set("mismatchOnly", "true");
   return apiGet<TicketHistoryPage>(`/api/lotteries/tickets/history?${query.toString()}`);
 }
 

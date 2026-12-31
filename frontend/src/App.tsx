@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState, type FormEvent } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from "react";
 import { History, LayoutDashboard, List, ReceiptText, ScrollText, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 import { AuthPanel } from "@/components/lottery/auth-panel";
@@ -195,6 +195,8 @@ export default function App() {
   const [generatingLotteryCode, setGeneratingLotteryCode] = useState("");
   const [recommendationLoading, setRecommendationLoading] = useState(false);
   const [recommendationLoadingMore, setRecommendationLoadingMore] = useState(false);
+  const historyRequest = useRef(0);
+  const loadedHistoryFilters = useRef(DEFAULT_HISTORY_FILTERS);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyLoadingMore, setHistoryLoadingMore] = useState(false);
   const [drawLoading, setDrawLoading] = useState(false);
@@ -262,6 +264,10 @@ export default function App() {
     setRecommendationHasMore(false);
     setRecommendationTotal(0);
     setTickets([]);
+    historyRequest.current += 1;
+    loadedHistoryFilters.current = DEFAULT_HISTORY_FILTERS;
+    setHistoryLoading(false);
+    setHistoryLoadingMore(false);
     setHistoryFilters(DEFAULT_HISTORY_FILTERS);
     setHistoryPage(1);
     setHistoryHasMore(false);
@@ -301,6 +307,7 @@ export default function App() {
       setLoading(true);
     }
 
+    const historyRevision = historyRequest.current;
     try {
       const [dashboardResult, drawResult, recommendationResult, historyResult] =
         await Promise.allSettled([
@@ -325,7 +332,8 @@ export default function App() {
         setRecommendationHasMore(recommendationResult.value.hasMore);
         setRecommendationTotal(recommendationResult.value.total);
       }
-      if (historyResult.status === "fulfilled") {
+      if (historyRevision === historyRequest.current && historyResult.status === "fulfilled") {
+        loadedHistoryFilters.current = historyFilters;
         setTickets(historyResult.value.items);
         setHistoryPage(historyResult.value.page);
         setHistoryHasMore(historyResult.value.hasMore);
@@ -408,24 +416,25 @@ export default function App() {
   }
 
   async function loadHistoryTickets(page: number, append: boolean, filters: TicketHistoryFilters) {
-    if (append) {
-      setHistoryLoadingMore(true);
-    } else {
-      setHistoryLoading(true);
-    }
-
+    const revision = ++historyRequest.current;
+    setHistoryLoadingMore(append);
+    setHistoryLoading(!append);
     try {
       const historyData = await getTicketHistory(page, HISTORY_PAGE_SIZE, filters);
+      if (revision !== historyRequest.current) return;
+      loadedHistoryFilters.current = filters;
       setTickets((current) => (append ? [...current, ...historyData.items] : historyData.items));
       setHistoryPage(historyData.page);
       setHistoryHasMore(historyData.hasMore);
       setHistoryTotal(historyData.total);
     } catch (error) {
-      handleRequestError(error, "加载历史记录失败");
+      if (revision === historyRequest.current) {
+        setHistoryFilters(loadedHistoryFilters.current);
+        handleRequestError(error, "加载历史记录失败");
+      }
     } finally {
-      if (append) {
+      if (revision === historyRequest.current) {
         setHistoryLoadingMore(false);
-      } else {
         setHistoryLoading(false);
       }
     }
@@ -769,6 +778,7 @@ export default function App() {
         current.map((item) => (item.id === updatedTicket.id ? updatedTicket : item))
       );
       setSelectedHistoryTicket(updatedTicket);
+      if (historyFilters.mismatchOnly) void loadHistoryTickets(1, false, historyFilters);
       void loadDrawResults(1, false, drawFilters);
       toast.success("重新判奖完成");
     } catch (error) {
@@ -894,7 +904,20 @@ export default function App() {
       } else {
         setDrawResults((items) => items.map((item) => item.id === draw.id ? updated : item));
       }
-      if (activeTab === "history") {
+      if (activeTab === "history" && historyFilters.mismatchOnly) {
+        setSelectedHistoryTicket((current) => {
+          if (!current || current.id !== ticketId) return current;
+          return {
+            ...current,
+            official,
+            settlement,
+            officialTicket: updated.officialTicket,
+            verificationStatus: updated.verificationStatus,
+            verificationMessage: updated.verificationMessage,
+          };
+        });
+        await loadHistoryTickets(1, false, historyFilters);
+      } else if (activeTab === "history") {
         const index = tickets.findIndex((ticket) => ticket.id === selectedHistoryTicket?.id);
         const page = displayMode === "web" ? historyPage : Math.floor(Math.max(index, 0) / HISTORY_PAGE_SIZE) + 1;
         const refreshed = await getTicketHistory(page, HISTORY_PAGE_SIZE, historyFilters);

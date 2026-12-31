@@ -8,6 +8,8 @@ private final class HistoryModel {
     var lottery = ""
     var status = ""
     var sort = "latest"
+    var mismatchOnly = false
+    private var requestRevision = 0
     var page = 1
     var total = 0
     var hasMore = false
@@ -16,18 +18,24 @@ private final class HistoryModel {
     var errorMessage: String?
 
     func load(using api: APIClient?, reset: Bool) async {
-        guard let api, !isLoading else { return }
+        guard let api, reset || !isLoading else { return }
+        requestRevision += 1
+        let revision = requestRevision
         isLoading = true
-        defer { isLoading = false }
+        defer { if revision == requestRevision { isLoading = false } }
         do {
             let targetPage = reset ? 1 : page + 1
-            let result = try await api.tickets(page: targetPage, lottery: lottery, status: status, sort: sort)
+            let result = try await api.tickets(
+                page: targetPage, lottery: lottery, status: status, sort: sort, mismatchOnly: mismatchOnly
+            )
+            guard revision == requestRevision else { return }
             items = reset ? result.items : items + result.items
             page = result.page
             total = result.total
             hasMore = result.hasMore
             errorMessage = nil
         } catch {
+            guard revision == requestRevision else { return }
             errorMessage = error.localizedDescription
         }
     }
@@ -38,7 +46,11 @@ private final class HistoryModel {
         defer { isMutating = false }
         do {
             let updated = try await api.recheckTicket(id: ticket.id)
-            replace(updated)
+            if mismatchOnly {
+                await load(using: api, reset: true)
+            } else {
+                replace(updated)
+            }
             return updated
         } catch {
             errorMessage = error.localizedDescription
@@ -79,10 +91,15 @@ struct HistoryView: View {
             if let errorMessage = model.errorMessage {
                 ErrorBanner(message: errorMessage).listRowBackground(Color.clear)
             }
-            Section("\(model.total) 条记录") {
-                if model.items.isEmpty, !model.isLoading {
-                    EmptyState(icon: "ticket", title: "暂无票据", message: "点按右上角新增第一张彩票。")
-                        .listRowBackground(Color.clear)
+            Section {
+                if model.items.isEmpty, !model.isLoading, model.errorMessage == nil {
+                    if model.mismatchOnly {
+                        EmptyState(icon: "checkmark.circle", title: "未发现不一致", message: "当前范围内没有已核对出差异的票据。")
+                            .listRowBackground(Color.clear)
+                    } else {
+                        EmptyState(icon: "ticket", title: "暂无票据", message: "点按右上角新增第一张彩票。")
+                            .listRowBackground(Color.clear)
+                    }
                 }
                 ForEach(Array(model.items.enumerated()), id: \.element.id) { index, ticket in
                     Button { selected = ticket } label: {
@@ -114,6 +131,25 @@ struct HistoryView: View {
                         }
                 }
                 if model.isLoading { HStack { Spacer(); ProgressView(); Spacer() } }
+            } header: {
+                HStack {
+                    Text("\(model.total) 条记录")
+                    Spacer()
+                    Button {
+                        model.mismatchOnly.toggle()
+                        model.items = []
+                        model.total = 0
+                        model.hasMore = false
+                        reload()
+                    } label: {
+                        Label("只看不一致", systemImage: model.mismatchOnly ? "checkmark.circle.fill" : "exclamationmark.circle")
+                            .font(.subheadline.weight(.semibold))
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(model.mismatchOnly ? LotteryPalette.red : LotteryPalette.blue)
+                    .accessibilityValue(model.mismatchOnly ? "已开启" : "已关闭")
+                }
+                .textCase(nil)
             }
         }
         .navigationTitle("历史")

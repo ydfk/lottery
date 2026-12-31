@@ -435,6 +435,7 @@ func ListAllTickets(c *fiber.Ctx) error {
 // @Param pageSize query int false "每页数量，默认 10，最大 50"
 // @Param lotteryCode query string false "彩票编码，如 ssq、dlt"
 // @Param status query string false "状态，可选 pending、won、not_won"
+// @Param mismatchOnly query bool false "仅查看极速与官方判奖、期号或开奖号码不一致的记录"
 // @Param sort query string false "排序，可选 latest、oldest、prize_high、cost_high"
 // @Success 200 {object} TicketPageResponse
 // @Failure 500 {object} ErrorResponse
@@ -445,12 +446,13 @@ func ListTicketHistory(c *fiber.Ctx) error {
 		return err
 	}
 	data, err := lotteryService.QueryAllTickets(lotteryService.TicketQueryOptions{
-		UserID:      userID,
-		Page:        parseIntValue(c.Query("page"), 1),
-		PageSize:    parseIntValue(c.Query("pageSize"), 10),
-		LotteryCode: c.Query("lotteryCode"),
-		Status:      c.Query("status"),
-		Sort:        c.Query("sort", "latest"),
+		UserID:       userID,
+		MismatchOnly: c.QueryBool("mismatchOnly"),
+		Page:         parseIntValue(c.Query("page"), 1),
+		PageSize:     parseIntValue(c.Query("pageSize"), 10),
+		LotteryCode:  c.Query("lotteryCode"),
+		Status:       c.Query("status"),
+		Sort:         c.Query("sort", "latest"),
 	})
 	if err != nil {
 		return err

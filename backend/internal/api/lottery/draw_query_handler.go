@@ -62,6 +62,7 @@ func drawQueryOptions(c *fiber.Ctx) lotteryService.DrawQueryOptions {
 // @Param drawDate query string false "开奖日期"
 // @Param verificationStatus query string false "核对状态" Enums(pending, matched, mismatch, partial, unavailable)
 // @Param purchasedOnly query bool false "仅当前账号购买过的期次"
+// @Param mismatchOnly query bool false "仅核对当前账号历史中存在差异的期次"
 // @Param ticketStatus query string false "购买历史票据状态" Enums(pending, won, not_won)
 // @Success 200 {object} VerificationPlanResponse
 // @Router /lotteries/draws/verification-batches [get]
@@ -74,6 +75,7 @@ func PlanVerificationBatches(c *fiber.Ctx) error {
 	options.UserID = userID
 	options.PurchasedOnly = c.QueryBool("purchasedOnly")
 	options.TicketStatus = c.Query("ticketStatus")
+	options.MismatchOnly = c.QueryBool("mismatchOnly")
 	batches, err := lotteryService.PlanVerificationBatches(options)
 	if err != nil {
 		return err

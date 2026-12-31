@@ -47,6 +47,7 @@ type DrawPrizeItem struct {
 }
 
 type DrawQueryOptions struct {
+	MismatchOnly       bool
 	PurchasedOnly      bool
 	TicketStatus       string
 	UserID             string
