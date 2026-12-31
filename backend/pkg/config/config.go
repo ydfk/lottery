@@ -144,22 +144,48 @@ var Current Config
 var IsProduction bool
 
 func Init() error {
-	viper.SetConfigFile("config/config.yaml")
-	if err := viper.ReadInConfig(); err != nil {
+	settings := viper.New()
+	settings.SetConfigFile("config/config.yaml")
+	if err := settings.ReadInConfig(); err != nil {
 		return err
 	}
 
+	var merged Config
 	if _, err := os.Stat("config/config.local.yaml"); err == nil {
-		viper.SetConfigFile("config/config.local.yaml")
-		if err := viper.MergeInConfig(); err != nil {
+		var defaults Config
+		if err := settings.Unmarshal(&defaults); err != nil {
 			return err
 		}
-	}
+		settings.SetConfigFile("config/config.local.yaml")
+		if err := settings.MergeInConfig(); err != nil {
+			return err
+		}
 
-	if err := viper.Unmarshal(&Current); err != nil {
+		// 本地列表会整体替换默认列表。按彩种预填默认值，再解码局部配置，保留显式 false。
+		var overrides Config
+		if err := settings.Unmarshal(&overrides); err != nil {
+			return err
+		}
+		byCode := make(map[string]LotteryConfig, len(defaults.Lotteries))
+		for _, rule := range defaults.Lotteries {
+			byCode[rule.Code] = rule
+		}
+		for _, rule := range overrides.Lotteries {
+			base := byCode[rule.Code]
+			// 旧配置未设置独立的官方计划时，仍沿用极速同步开关。
+			if rule.OfficialVerification == nil {
+				base.OfficialVerification = nil
+			}
+			merged.Lotteries = append(merged.Lotteries, base)
+		}
+	} else if !os.IsNotExist(err) {
 		return err
 	}
 
+	if err := settings.Unmarshal(&merged); err != nil {
+		return err
+	}
+	Current = merged
 	IsProduction = Current.App.Env == "production"
 	return nil
 }

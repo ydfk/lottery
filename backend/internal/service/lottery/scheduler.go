@@ -2,9 +2,12 @@ package lottery
 
 import (
 	"context"
+	"sync"
 	"time"
 
+	model "go-fiber-starter/internal/model/lottery"
 	"go-fiber-starter/pkg/config"
+	"go-fiber-starter/pkg/db"
 	"go-fiber-starter/pkg/logger"
 
 	"github.com/robfig/cron/v3"
@@ -15,30 +18,10 @@ func startSyncLoop(ctx context.Context) {
 
 	registerCompensationJobs(ctx, scheduler)
 	registerOfficialJobs(ctx, scheduler)
+	registerSyncJobs(ctx, scheduler, time.Now)
 
 	for _, definition := range ListDefinitions() {
 		code := definition.Code
-		if definition.Enabled && definition.Sync.Enabled && definition.Sync.Cron != "" {
-			_, err := scheduler.AddFunc(definition.Sync.Cron, func() {
-				if marketClosed(time.Now()) {
-					return
-				}
-				result, syncErr := SyncLatestDraw(ctx, code, "")
-				if syncErr != nil {
-					logger.Error("定时同步 %s 失败: %v", code, syncErr)
-					return
-				}
-				if result != nil && result.SyncedCount > 0 {
-					logger.Info("已按计划同步 %s 当期开奖", code)
-					return
-				}
-				logger.Info("已检查 %s 当期开奖，当前暂无可入库号码", code)
-			})
-			if err != nil {
-				logger.Warn("忽略非法同步 cron 配置 %s: %v", code, err)
-			}
-		}
-
 		if definition.Enabled && definition.Recommendation.Enabled && definition.Recommendation.Cron != "" {
 			_, err := scheduler.AddFunc(definition.Recommendation.Cron, func() {
 				users, userErr := loadSchedulerUsers()
@@ -63,6 +46,65 @@ func startSyncLoop(ctx context.Context) {
 	<-ctx.Done()
 	stopContext := scheduler.Stop()
 	<-stopContext.Done()
+}
+
+func registerSyncJobs(ctx context.Context, scheduler *cron.Cron, now func() time.Time) {
+	// 两个彩种默认同一秒触发，串行执行以免争抢 SQLite 写锁。
+	var syncLock sync.Mutex
+	for _, def := range ListDefinitions() {
+		if !def.Enabled || !def.Sync.Enabled || def.Sync.Cron == "" {
+			logger.Info("%s 极速定时同步未启用，彩种开关=%t，同步开关=%t，计划=%q", def.Code, def.Enabled, def.Sync.Enabled, def.Sync.Cron)
+			continue
+		}
+		_, err := scheduler.AddFunc(def.Sync.Cron, func() {
+			syncLock.Lock()
+			defer syncLock.Unlock()
+			runScheduledSync(ctx, def, now())
+		})
+		if err != nil {
+			logger.Warn("忽略非法同步 cron 配置 %s: %v", def.Code, err)
+			continue
+		}
+		logger.Info("%s 极速定时同步已注册，计划=%s", def.Code, def.Sync.Cron)
+	}
+}
+
+func runScheduledSync(ctx context.Context, def Definition, now time.Time) {
+	if marketClosed(now) {
+		return
+	}
+	result, err := SyncLatestDraw(ctx, def.Code, "")
+	if err != nil {
+		logger.Error("极速定时同步或判奖失败 %s: %v", def.Code, err)
+		return
+	}
+	if result == nil || result.Draw == nil {
+		logger.Info("已检查 %s，极速暂无可用开奖号码", def.Code)
+		return
+	}
+	draw := result.Draw
+	if schedule, err := parseDrawSchedule(def); err == nil && schedule.matches(now) && !now.Before(schedule.atDate(now)) && !normalizeDateOnly(draw.DrawDate).Equal(normalizeDateOnly(now)) {
+		logger.Warn("%s 极速尚未返回 %s 开奖，本次收到 %s 第 %s 期", def.Code, now.Format(time.DateOnly), draw.DrawDate.Format(time.DateOnly), draw.Issue)
+	}
+	logIssueSettlement(def.Code, draw.Issue, draw.DrawDate)
+}
+
+func logIssueSettlement(code, issue string, day time.Time) {
+	var counts []struct {
+		Status string
+		Total  int64
+	}
+	if err := db.DB.Model(&model.Ticket{}).Select("status, COUNT(*) AS total").
+		Where("lottery_code = ? AND issue IN ?", code, issueAliases(code, issue)).
+		Group("status").Scan(&counts).Error; err != nil {
+		logger.Warn("读取 %s %s 判奖统计失败: %v", code, issue, err)
+		return
+	}
+	totals := map[string]int64{}
+	for _, count := range counts {
+		totals[count.Status] = count.Total
+	}
+	logger.Info("%s %s 第 %s 期判奖统计，中奖 %d 张，未中奖 %d 张，待判 %d 张", code, day.Format(time.DateOnly), issue, totals[TicketStatusWon], totals[TicketStatusNotWon], totals[TicketStatusPending])
 }
 
 func registerCompensationJobs(ctx context.Context, scheduler *cron.Cron) {

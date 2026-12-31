@@ -3,7 +3,6 @@ package lottery
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -384,7 +383,11 @@ func saveDrawItem(lotteryType model.LotteryType, item map[string]any, options sa
 
 	// 休市会使按星期推算的期号偏移，不能用推算期号覆盖接口已公布的期号。
 	issue := normalizeIssueByCode(lotteryType.Code, extractString(item, "issueno", "issue"))
+	providerDate := parseDrawDate(extractString(item, "opendate", "awardtime", "drawdate"))
 	if issue == "" {
+		if !options.ExpectedDrawDate.IsZero() && !normalizeDateOnly(providerDate).Equal(normalizeDateOnly(options.ExpectedDrawDate)) {
+			return false, "", nil
+		}
 		issue = options.ExpectedIssue
 	} else if issue != options.ExpectedIssue {
 		options.ExpectedDrawDate = time.Time{}
@@ -395,21 +398,22 @@ func saveDrawItem(lotteryType model.LotteryType, item map[string]any, options sa
 		return false, "", nil
 	}
 
-	draw := model.DrawResult{}
-	err = db.DB.Where("lottery_code = ? AND issue = ?", lotteryType.Code, issue).First(&draw).Error
-	isCreate := false
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		draw = model.DrawResult{
-			LotteryCode: lotteryType.Code,
-			Issue:       issue,
-		}
-		isCreate = true
-	} else if err != nil {
+	// 大乐透新旧期号共用同一条记录，避免重新同步时插入第二条开奖。
+	var existing []model.DrawResult
+	if err := db.DB.Where("lottery_code = ? AND issue IN ?", lotteryType.Code, issueAliases(lotteryType.Code, issue)).
+		Limit(2).Find(&existing).Error; err != nil {
 		return false, "", err
 	}
-
+	if len(existing) > 1 {
+		return false, "", fmt.Errorf("%s %s 有多条开奖记录，暂不覆盖", lotteryType.Code, issue)
+	}
+	isCreate := len(existing) == 0
+	draw := model.DrawResult{LotteryCode: lotteryType.Code, Issue: issue}
+	if !isCreate {
+		draw = existing[0]
+		draw.Issue = issue
+	}
 	previousDate := draw.DrawDate
-	providerDate := parseDrawDate(extractString(item, "opendate", "awardtime", "drawdate"))
 	if !providerDate.IsZero() || draw.DrawDate.IsZero() {
 		updateDrawDate(&draw, resolveDrawDateForSave(definition, issue, options.ExpectedDrawDate, providerDate))
 	}
@@ -542,10 +546,11 @@ func settleByIssue(code string, issue string) error {
 	if issue == "" {
 		return nil
 	}
-	if err := EvaluateTicketsByIssue(code, issue); err != nil {
+	definition, err := GetDefinition(code)
+	if err != nil {
 		return err
 	}
-	return EvaluateRecommendationsByIssue(code, issue)
+	return settleSyncedIssue(definition, issue, false)
 }
 
 func cleanupUnfinalDrawByIssue(code string, issue string) error {

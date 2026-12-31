@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // 票面有独立期号，不能跟着错误的开奖行整体改号。仅迁移开奖日吻合或由同账号推荐明确关联的票。
@@ -85,9 +86,21 @@ func recalculateHistory(tx *gorm.DB, code, issue string) error {
 	if len(draws) != 1 || issueConflict(draws[0]) != "" {
 		return errHistoryConflict
 	}
-	draw := draws[0]
+	return settleStoredPurchases(tx, draws[0], false)
+}
+
+func settleStoredPurchases(tx *gorm.DB, draw model.DrawResult, pendingOnly bool) error {
+	code, issue := draw.LotteryCode, normalizeIssueByCode(draw.LotteryCode, draw.Issue)
+	scope := func(q *gorm.DB) *gorm.DB {
+		return q.Clauses(clause.Locking{Strength: "UPDATE"}).Where("lottery_code = ? AND issue IN ?", code, issueAliases(code, issue))
+	}
+	ticketQuery, recQuery := tx.Scopes(scope), tx.Scopes(scope)
+	if pendingOnly {
+		ticketQuery = ticketQuery.Where("status = ?", TicketStatusPending)
+		recQuery = recQuery.Where("checked_at IS NULL")
+	}
 	var tickets []model.Ticket
-	if err := tx.Scopes(scope).Preload("Entries").Find(&tickets).Error; err != nil {
+	if err := ticketQuery.Preload("Entries").Find(&tickets).Error; err != nil {
 		return err
 	}
 	for _, ticket := range tickets {
@@ -104,7 +117,7 @@ func recalculateHistory(tx *gorm.DB, code, issue string) error {
 		}
 	}
 	var recommendations []model.Recommendation
-	if err := tx.Scopes(scope).Preload("Entries").Find(&recommendations).Error; err != nil {
+	if err := recQuery.Preload("Entries").Find(&recommendations).Error; err != nil {
 		return err
 	}
 	for _, rec := range recommendations {

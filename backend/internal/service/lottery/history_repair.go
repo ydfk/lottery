@@ -120,7 +120,7 @@ func repairHistoricalIssues(tx *gorm.DB, def Definition) error {
 		}
 		pending = blocked
 	}
-	if err := repairResyncedPurchases(tx, def, draws, affected); err != nil {
+	if err := repairResyncedPurchases(tx, def, draws, affected, time.Time{}); err != nil {
 		return err
 	}
 	for issue := range affected {
@@ -194,7 +194,7 @@ func moveHistoricalDraw(tx *gorm.DB, move historyCorrection) error {
 
 // 重新拉取开奖历史可能已覆盖错位行，但票据和推荐仍保留旧期号。
 // 仅当旧版按星期推算的期号、原始开奖日和现有正确开奖三者吻合时才改号。
-func repairResyncedPurchases(tx *gorm.DB, def Definition, draws []model.DrawResult, affected map[string]bool) error {
+func repairResyncedPurchases(tx *gorm.DB, def Definition, draws []model.DrawResult, affected map[string]bool, onlyDay time.Time) error {
 	schedule, err := parseDrawSchedule(def)
 	if err != nil {
 		return err
@@ -207,11 +207,33 @@ func repairResyncedPurchases(tx *gorm.DB, def Definition, draws []model.DrawResu
 		Issue    string
 		DrawDate time.Time
 	}
+	ticketQuery := tx.Model(&model.Ticket{}).Select("issue, manual_draw_date AS draw_date").Where("lottery_code = ? AND manual_draw_date IS NOT NULL", def.Code)
+	recQuery := tx.Model(&model.Recommendation{}).Select("issue, draw_date").Where("lottery_code = ? AND draw_date IS NOT NULL", def.Code)
+	// 定时同步只检查本次开奖日。仍需查同日其他开奖及旧期号冲突，避免错误迁移。
+	if !onlyDay.IsZero() {
+		start := normalizeDateOnly(onlyDay)
+		if start.Year() != anchor.drawAt.Year() {
+			return nil
+		}
+		legacy, err := legacyIssueOnDate(anchor, schedule, start)
+		if err != nil {
+			return err
+		}
+		end := start.AddDate(0, 0, 1)
+		aliases := issueAliases(def.Code, legacy)
+		ticketQuery = ticketQuery.Where("manual_draw_date >= ? AND manual_draw_date < ? AND issue IN ?", start, end, aliases)
+		recQuery = recQuery.Where("draw_date >= ? AND draw_date < ? AND issue IN ?", start, end, aliases)
+		if err := tx.Where("lottery_code = ?", def.Code).
+			Where("(draw_date >= ? AND draw_date < ?) OR issue IN ?", start, end, aliases).
+			Find(&draws).Error; err != nil {
+			return err
+		}
+	}
 	var tickets, recommendations []datedIssue
-	if err := tx.Model(&model.Ticket{}).Select("issue, manual_draw_date AS draw_date").Where("lottery_code = ? AND manual_draw_date IS NOT NULL", def.Code).Find(&tickets).Error; err != nil {
+	if err := ticketQuery.Find(&tickets).Error; err != nil {
 		return err
 	}
-	if err := tx.Model(&model.Recommendation{}).Select("issue, draw_date").Where("lottery_code = ? AND draw_date IS NOT NULL", def.Code).Find(&recommendations).Error; err != nil {
+	if err := recQuery.Find(&recommendations).Error; err != nil {
 		return err
 	}
 	byDate := map[time.Time][]model.DrawResult{}

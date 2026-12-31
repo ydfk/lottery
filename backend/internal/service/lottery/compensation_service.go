@@ -2,6 +2,7 @@ package lottery
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -34,42 +35,60 @@ func compensatePreviousDrawPrizes(ctx context.Context, job config.CompensationJo
 	}
 
 	targetDate := time.Now().AddDate(0, 0, -offsetDays)
+	var failures []error
 	for _, definition := range ListDefinitions() {
 		if !definition.Enabled {
 			continue
 		}
 		if err := compensateDefinitionDrawPrize(ctx, definition, targetDate); err != nil {
-			logger.Warn("补全 %s 开奖奖级失败: %v", definition.Code, err)
+			failures = append(failures, fmt.Errorf("%s %s 补偿失败: %w", definition.Code, targetDate.Format(time.DateOnly), err))
 		}
 	}
-	return nil
+	return errors.Join(failures...)
 }
 
 func compensateDefinitionDrawPrize(ctx context.Context, definition Definition, targetDate time.Time) error {
-	issue, shouldCheck, err := resolveCompensationIssue(definition, targetDate)
-	if err != nil || !shouldCheck {
+	start := normalizeDateOnly(targetDate)
+	if marketClosed(start) {
+		return nil
+	}
+	var draws []model.DrawResult
+	if err := db.DB.Preload("PrizeDetails").Where("lottery_code = ? AND draw_date >= ? AND draw_date < ?", definition.Code, start, start.AddDate(0, 0, 1)).
+		Limit(2).Find(&draws).Error; err != nil {
 		return err
 	}
-	// 已入库的实际期号优先于日历推算，避免休市后补查另一期。
-	start := normalizeDateOnly(targetDate)
-	var existing model.DrawResult
-	lookup := db.DB.Select("lottery_code", "issue", "raw_payload").Where("lottery_code = ? AND draw_date >= ? AND draw_date < ?", definition.Code, start, start.AddDate(0, 0, 1)).
-		Order("updated_at DESC").Limit(1).Find(&existing)
-	if lookup.Error != nil {
-		return lookup.Error
-	}
-	if lookup.RowsAffected > 0 {
-		issue = resolveValue(providerIssue(existing), existing.Issue)
-	}
-	if hasDrawPrizeDetails(definition.Code, issue) {
-		return nil
+
+	var issue string
+	switch len(draws) {
+	case 0:
+		expected, shouldCheck, err := resolveCompensationIssue(definition, targetDate)
+		if err != nil || !shouldCheck {
+			return err
+		}
+		issue = expected
+	case 1:
+		// 开奖写入后可能还没完成判奖。先用已有号码补判，不能依赖再次请求成功。
+		draw := draws[0]
+		issue = resolveValue(providerIssue(draw), draw.Issue)
+		if issueConflict(draw) == "" && draw.RedNumbers != "" && draw.BlueNumbers != "" {
+			if err := settleSyncedIssue(definition, issue, true); err != nil {
+				return err
+			}
+			logIssueSettlement(definition.Code, issue, draw.DrawDate)
+			if len(draw.PrizeDetails) > 0 {
+				return nil
+			}
+		}
+	default:
+		return fmt.Errorf("%s 同日存在多条开奖，暂不自动补判", definition.Code)
 	}
 
 	result, err := SyncDrawIssue(ctx, definition.Code, issue)
 	if err != nil {
 		return err
 	}
-	if result != nil && result.SyncedCount > 0 {
+	if result != nil && result.Draw != nil {
+		logIssueSettlement(definition.Code, issue, result.Draw.DrawDate)
 		logger.Info("已补全 %s 第 %s 期开奖数据", definition.Code, issue)
 		return nil
 	}
@@ -98,13 +117,4 @@ func resolveCompensationIssue(definition Definition, targetDate time.Time) (stri
 		return "", false, err
 	}
 	return issue, true, nil
-}
-
-func hasDrawPrizeDetails(code string, issue string) bool {
-	var count int64
-	err := db.DB.Model(&model.DrawPrize{}).
-		Joins("JOIN draw_results ON draw_results.id = draw_prizes.draw_result_id").
-		Where("draw_results.lottery_code = ? AND draw_results.issue IN ?", code, issueAliases(code, issue)).
-		Count(&count).Error
-	return err == nil && count > 0
 }
