@@ -46,6 +46,7 @@ private final class HistoryModel {
         defer { isMutating = false }
         do {
             let updated = try await api.recheckTicket(id: ticket.id)
+            errorMessage = nil
             if mismatchOnly {
                 await load(using: api, reset: true)
             } else {

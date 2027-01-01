@@ -135,7 +135,7 @@ func TestScheduledJisuSettlesAndCompensatesLateDraw(t *testing.T) {
 					io.WriteString(w, `{"status":0,"result":{"issueno":"2026149","opendate":"2026-12-27","number":"05 07 15 18 27 32","blue":"10"}}`)
 					return
 				}
-				io.WriteString(w, `{"status":0,"result":{"issueno":"2026150","opendate":"2026-12-29","number":"05 07 15 18 27 32","blue":"03","prize":[{"prizename":"六等奖","singlebonus":5}]}}`)
+				io.WriteString(w, `{"status":"0","result":{"issueno":"2026150","opendate":"2026-12-29","number":"05 07 15 18 27 32","blue":"03","prize":[{"prizename":"六等奖","singlebonus":5}]}}`)
 			}))
 			defer server.Close()
 			config.Current.Jisu = config.JisuConfig{BaseURL: server.URL, AppKey: "test"}

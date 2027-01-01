@@ -20,7 +20,7 @@ import (
 )
 
 type jisuResponse struct {
-	Status int             `json:"status"`
+	Status json.Number     `json:"status"`
 	Msg    string          `json:"msg"`
 	Result json.RawMessage `json:"result"`
 }
@@ -99,6 +99,10 @@ func SyncLatestDraw(ctx context.Context, code string, issue string) (*SyncResult
 }
 
 func SyncDrawIssue(ctx context.Context, code string, issue string) (*SyncResult, error) {
+	return syncDrawIssueForDay(ctx, code, issue, time.Time{})
+}
+
+func syncDrawIssueForDay(ctx context.Context, code, issue string, requiredDay time.Time) (*SyncResult, error) {
 	lotteryType, err := getLotteryType(code)
 	if err != nil {
 		return nil, err
@@ -138,6 +142,14 @@ func SyncDrawIssue(ctx context.Context, code string, issue string) (*SyncResult,
 			RequestedCount: 1,
 			SyncedCount:    0,
 		}, nil
+	}
+
+	// 旧期号仅用于识别错位。缺少原始开奖日时，不能用日历推算的日期反过来证明期号正确。
+	if !requiredDay.IsZero() {
+		providerDay := parseDrawDate(extractString(item, "opendate", "awardtime", "drawdate"))
+		if providerDay.IsZero() || !normalizeDateOnly(providerDay).Equal(normalizeDateOnly(requiredDay)) {
+			return nil, fmt.Errorf("极速数据第 %s 期开奖日期与票据不符或缺失，未更改票据", expectedIssue)
+		}
 	}
 
 	saved, savedIssue, err := saveDrawItem(lotteryType, item, saveDrawOptions{
@@ -355,15 +367,18 @@ func requestJisu(ctx context.Context, requestURL string) (*jisuResponse, error) 
 		return nil, requestErr
 	}
 
+	// 极速数据的状态码既可能是数字，也可能是数字字符串。缺失、空值和小数都不能视作成功。
 	parsed := jisuResponse{}
-	if err := json.Unmarshal(body, &parsed); err != nil {
-		logThirdPartyFailure("jisuapi", http.MethodGet, requestURL, map[string]any{
-			"url": maskURL(requestURL),
-		}, body, response.StatusCode, startedAt, err)
-		return nil, err
+	decodeErr := json.Unmarshal(body, &parsed)
+	status, statusErr := parsed.Status.Int64()
+	var requestErr error
+	switch {
+	case decodeErr != nil || statusErr != nil:
+		requestErr = fmt.Errorf("极速数据响应格式或状态码异常，无法确认开奖")
+	case status != 0:
+		requestErr = fmt.Errorf("开奖同步失败: %s（极速数据状态码 %d）", resolveValue(parsed.Msg, "未返回错误说明"), status)
 	}
-	if parsed.Status != 0 {
-		requestErr := fmt.Errorf("开奖同步失败: %s", parsed.Msg)
+	if requestErr != nil {
 		logThirdPartyFailure("jisuapi", http.MethodGet, requestURL, map[string]any{
 			"url": maskURL(requestURL),
 		}, body, response.StatusCode, startedAt, requestErr)

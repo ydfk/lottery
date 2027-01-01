@@ -9,6 +9,7 @@ import (
 	model "go-fiber-starter/internal/model/lottery"
 	"go-fiber-starter/pkg/config"
 	"go-fiber-starter/pkg/db"
+	"go-fiber-starter/pkg/logger"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -180,6 +181,10 @@ func EvaluateTicket(ticketID string) error {
 	if err := db.DB.Preload("Entries").First(&ticket, "id = ?", ticketID).Error; err != nil {
 		return err
 	}
+	return evaluateLoadedTicket(context.Background(), ticket, false, time.Now())
+}
+
+func evaluateLoadedTicket(ctx context.Context, ticket model.Ticket, manual bool, now time.Time) error {
 	if len(ticket.Entries) == 0 {
 		return nil
 	}
@@ -194,16 +199,14 @@ func EvaluateTicket(ticketID string) error {
 
 	draw, err := findSettlementDraw(ticket.LotteryCode, ticket.Issue)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		if shouldDeferSettlement(ticket.LotteryCode, ticket.ManualDrawDate) {
-			return resetTicketPending(ticket.Id.String())
-		}
-		if _, syncErr := SyncLatestDraw(context.Background(), ticket.LotteryCode, ticket.Issue); syncErr != nil {
+		// 同步入库时已在事务中完成判奖和旧期号修复，无需再按旧期号查询一次。
+		err := syncMissingTicketDraw(ctx, ticket, now)
+		if err != nil && !manual {
+			// 自动补查失败不阻塞服务启动，后续补偿任务仍可重试。
+			logger.Warn("%s 第 %s 期自动补查未完成，请检查极速同步日志", ticket.LotteryCode, ticket.Issue)
 			return nil
 		}
-		draw, err = findSettlementDraw(ticket.LotteryCode, ticket.Issue)
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil
-		}
+		return err
 	}
 	if err != nil {
 		return err
@@ -282,20 +285,7 @@ func RecheckTicket(ctx context.Context, ticketID string, code string, userID str
 	if ticketIssue == "" {
 		return nil, fmt.Errorf("票据期号不能为空")
 	}
-	if _, err := findSettlementDraw(ticket.LotteryCode, ticketIssue); errors.Is(err, gorm.ErrRecordNotFound) {
-		if shouldDeferSettlement(ticket.LotteryCode, ticket.ManualDrawDate) {
-			if resetErr := resetTicketPending(ticket.Id.String()); resetErr != nil {
-				return nil, resetErr
-			}
-			return GetTicketDetail(ticket.Id.String(), userID)
-		}
-		if _, syncErr := SyncLatestDraw(ctx, ticket.LotteryCode, ticketIssue); syncErr != nil {
-			return nil, syncErr
-		}
-	} else if err != nil {
-		return nil, err
-	}
-	if err := EvaluateTicket(ticket.Id.String()); err != nil {
+	if err := evaluateLoadedTicket(ctx, ticket, true, time.Now()); err != nil {
 		return nil, err
 	}
 	return GetTicketDetail(ticket.Id.String(), userID)

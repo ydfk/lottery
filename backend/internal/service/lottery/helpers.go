@@ -378,11 +378,14 @@ func normalizeDateOnly(value time.Time) time.Time {
 }
 
 func shouldDeferSettlement(code string, drawDate *time.Time) bool {
+	return shouldDeferSettlementAt(code, drawDate, time.Now())
+}
+
+func shouldDeferSettlementAt(code string, drawDate *time.Time, now time.Time) bool {
 	if drawDate == nil || drawDate.IsZero() {
 		return false
 	}
 
-	now := time.Now()
 	targetDate := normalizeDateOnly(*drawDate)
 	currentDate := normalizeDateOnly(now)
 	if targetDate.After(currentDate) {
